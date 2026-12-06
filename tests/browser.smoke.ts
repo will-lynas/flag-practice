@@ -145,18 +145,10 @@ test('guesses the first five without revealing answers, resumes on reload, and k
   input = await recall(page, 'us');
   assert.equal(await stored(page), beforeFirstGuess);
   await input.fill('United');
-  await page.getByRole('option', { name: 'United States', exact: true }).waitFor();
-  await input.press('Enter');
-  await page.getByText('Enter a full country name or choose a suggestion.').waitFor();
-  assert.equal(parseSavedProgress(await stored(page)).reviewLog, undefined);
-  await input.press('ArrowDown');
-  assert.equal(await page.locator('[role=option][aria-selected=true]').textContent(), 'United States');
-  await input.press('ArrowDown');
-  assert.equal(await page.locator('[role=option][aria-selected=true]').textContent(), 'United Kingdom');
-  await input.press('Escape');
-  assert.equal(await input.getAttribute('aria-expanded'), 'false');
-  await input.press('ArrowDown');
+  const options = page.getByRole('listbox', { name: 'Country suggestions' }).getByRole('option');
+  assert.deepEqual((await options.allTextContents()).slice(0, 2), ['United States', 'United Kingdom']);
   await page.keyboard.down('Enter');
+  assert.equal(await page.locator('#trainer').getAttribute('data-screen'), 'feedback', 'Enter should choose the top visible suggestion');
   await heading(page, 'Correct: United States');
   await page.keyboard.down('Enter'); // An auto-repeat cannot activate the focused Next button.
   await page.keyboard.up('Enter');
@@ -333,6 +325,43 @@ test('a singleton retry is immediate and an already-due retry is graded just onc
   assert.deepEqual(Object.values(finished.reviewCountries), ['GB', 'GB', 'GB']);
 });
 
+test('highlights the default Enter target and moves it with arrow navigation', async t => {
+  const page = await open(t);
+  await button(page, 'Learn 5 flags').click();
+  const input = await recall(page, 'us');
+  const list = page.getByRole('listbox', { name: 'Country suggestions' });
+  await input.fill('un');
+  const first = list.getByRole('option', { name: 'United States', exact: true });
+  const second = list.getByRole('option', { name: 'United Kingdom', exact: true });
+  const active = list.getByRole('option', { selected: true });
+
+  assert.equal(await input.getAttribute('aria-activedescendant'), await first.getAttribute('id'));
+  assert.deepEqual(await active.allTextContents(), ['United States']);
+  assert.notEqual(await first.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+  assert.equal(await second.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+
+  await input.press('ArrowDown');
+  assert.equal(await input.getAttribute('aria-activedescendant'), await second.getAttribute('id'));
+  assert.deepEqual(await active.allTextContents(), ['United Kingdom']);
+
+  await input.fill('United');
+  assert.deepEqual(await active.allTextContents(), ['United States']);
+  await input.press('Escape');
+  assert.equal(await input.getAttribute('aria-expanded'), 'false');
+  assert.equal(await input.getAttribute('aria-activedescendant'), null);
+  await input.press('Enter');
+  assert.equal(await input.getAttribute('aria-invalid'), 'true');
+  assert.equal(parseSavedProgress(await stored(page)).reviewLog, undefined);
+
+  await input.press('Escape');
+  await input.press('ArrowDown');
+  assert.deepEqual(await active.allTextContents(), ['United States']);
+  await input.press('ArrowDown');
+  assert.deepEqual(await active.allTextContents(), ['United Kingdom']);
+  await input.press('Enter');
+  await heading(page, 'Not quite: United States');
+});
+
 test('Enter submits the only visible partial match without highlighting it', async t => {
   const page = await open(t);
   await button(page, 'Learn 5 flags').click();
@@ -409,6 +438,8 @@ test('submits an exact normalized country code without needing a suggestion', as
   await button(page, 'Learn 5 flags').click();
   const input = await recall(page, 'us');
   await input.fill('U.S.');
+  await input.press('Escape');
+  assert.equal(await input.getAttribute('aria-expanded'), 'false');
   await input.press('Enter');
   await heading(page, 'Correct: United States');
 });

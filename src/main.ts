@@ -337,6 +337,7 @@ function showRecall(question: Question, focus: boolean) {
     list.append(...options);
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
+    if (matches.length > 1) highlight(0);
     announcement.textContent = `${matches.length} ${matches.length === 1 ? 'suggestion' : 'suggestions'} available.`;
   }
 
@@ -351,11 +352,12 @@ function showRecall(question: Question, focus: boolean) {
   input.addEventListener('keydown', event => {
     if (composing || !plainKey(event)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const previous = active; // Opening a closed list starts navigation from no selection.
       if (list.hidden) suggest();
       if (!matches.length) return;
       event.preventDefault();
       const last = matches.length - 1;
-      highlight(event.key === 'ArrowDown' ? Math.min(active + 1, last) : (active <= 0 ? last : active - 1));
+      highlight(event.key === 'ArrowDown' ? Math.min(previous + 1, last) : (previous <= 0 ? last : previous - 1));
     } else if (event.key === 'Enter') {
       event.preventDefault();
       if (!event.repeat) {
