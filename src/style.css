@@ -173,8 +173,48 @@ button:disabled { opacity: .55; cursor: default; }
   font-size: 1.125rem;
 }
 .outcome { color: var(--muted); font-size: .9375rem; font-weight: 550; }
-.result[data-outcome="correct"] .outcome { color: var(--correct); }
-.result[data-outcome="incorrect"] .outcome { color: var(--incorrect); }
+
+/* Paint the root canvas, including overscroll, without framing or moving the flag. */
+:root:has(#trainer .result[data-outcome="correct"]) {
+  --feedback-canvas: #cee9d6;
+  --feedback-accent: #20523b;
+  --feedback-hover: #194430;
+}
+:root:has(#trainer .result[data-outcome="incorrect"]) {
+  --feedback-canvas: #f7d4d0;
+  --feedback-accent: #802e2b;
+  --feedback-hover: #692321;
+}
+:root:has(#trainer .result:is([data-outcome="correct"], [data-outcome="incorrect"])) {
+  background-color: var(--feedback-canvas);
+}
+#trainer:has(.result:is([data-outcome="correct"], [data-outcome="incorrect"])) {
+  --accent: var(--feedback-accent);
+  --accent-hover: var(--feedback-hover);
+}
+.result:is([data-outcome="correct"], [data-outcome="incorrect"]) .outcome { color: var(--accent); }
+
+@media (prefers-color-scheme: dark) {
+  :root:has(#trainer .result:is([data-outcome="correct"], [data-outcome="incorrect"])) {
+    color-scheme: dark;
+    color: #f2f6f2;
+    --muted: #d5dfd9;
+    --paper: #19221e;
+    --accent: var(--muted);
+    --focus: #9bcde3;
+    --tray: rgb(255 255 255 / .08);
+  }
+  :root:has(#trainer .result[data-outcome="correct"]) {
+    --feedback-canvas: #203e30;
+    --feedback-accent: #a6dfb4;
+    --feedback-hover: #c3efcc;
+  }
+  :root:has(#trainer .result[data-outcome="incorrect"]) {
+    --feedback-canvas: #4b2a2a;
+    --feedback-accent: #ffb2a9;
+    --feedback-hover: #ffc8c2;
+  }
+}
 
 .sr-only {
   position: absolute;
