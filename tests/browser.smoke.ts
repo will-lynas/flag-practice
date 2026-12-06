@@ -225,6 +225,30 @@ test('guesses the first five without revealing answers, resumes on reload, and k
   assert.equal(await button(page, 'Learn 5 more').count(), 0);
 });
 
+test('finishing a batch focuses Learn 5 more and Enter starts the next batch', async t => {
+  const page = await open(t);
+  await page.clock.setFixedTime(new Date('2026-05-03T12:00:00Z'));
+  await button(page, 'Learn 5 flags').click();
+  for (const [index, code] of firstFive.entries()) {
+    const input = await recall(page, code.toLowerCase());
+    const name = firstFiveNames[index];
+    await input.fill(name);
+    await page.keyboard.press('Enter');
+    await heading(page, `Correct: ${name}`);
+    await page.keyboard.press('Enter');
+  }
+  await heading(page, 'No reviews due');
+  const learnMore = button(page, 'Learn 5 more');
+  assert.equal(await learnMore.evaluate(el => el === document.activeElement), true);
+  assert.deepEqual(Object.keys(parseSavedProgress(await stored(page)).cards), firstFive);
+
+  await page.keyboard.press('Enter');
+  const nextAnswer = await recall(page, 'de');
+  assert.equal(await nextAnswer.evaluate(el => el === document.activeElement), true);
+  assert.equal(await page.locator('.stage').textContent(), 'New · 5 remaining');
+  assert.equal(Object.keys(parseSavedProgress(await stored(page)).cards).length, 10);
+});
+
 const retryClock = new Date('2026-05-03T12:00:00Z');
 const scheduler = fsrs({ enable_fuzz: false });
 

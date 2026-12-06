@@ -184,9 +184,10 @@ function showIdle(focus: boolean, now: Date) {
     detail.append(time);
     content.push(detail);
   }
+  let learnButton: HTMLButtonElement | undefined;
   if (count) {
     const label = !started ? `Learn ${count} ${count === 1 ? 'flag' : 'flags'}` : `Learn ${count} more`;
-    content.push(retryRow(button(label, () => {
+    learnButton = button(label, () => {
       function start() {
         const now = new Date();
         const current = progress();
@@ -195,11 +196,15 @@ function showIdle(focus: boolean, now: Date) {
         showNext();
       }
       start();
-    })));
+    });
+    content.push(retryRow(learnButton));
   }
   const heading = mount({ kind: 'idle' }, !started && count ? 'Start learning' : 'No reviews due', ...content);
   if (!started && count) heading.classList.add('sr-only');
-  if (focus) focusHeading(heading);
+  if (focus) {
+    if (started && learnButton) learnButton.focus();
+    else focusHeading(heading);
+  }
   if (upcoming) wakeTimer = window.setTimeout(() => {
     if (+new Date() >= +due) refreshIdle();
     else showIdle(false, new Date());
