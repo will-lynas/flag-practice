@@ -24,6 +24,12 @@ export interface Progress extends ProgressData {
   version: typeof VERSION;
 }
 
+export function getRecallNow(card: Card, now: Date) {
+  if (!card.last_review || card.state === State.New || card.stability <= 0) return null;
+  const recall = scheduler.get_retrievability(card, now, false);
+  return Number.isFinite(recall) ? recall : null;
+}
+
 // The non-strict reader historically leaves a malformed non-array log untouched.
 type LenientProgress = Omit<Progress, 'reviewLog'> & { reviewLog?: unknown };
 

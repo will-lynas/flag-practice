@@ -143,6 +143,129 @@ export function statsTests(test: typeof nodeTest, { open, heading, stored, stats
     assert.match((await tomorrow.getAttribute('aria-label')) ?? '', /1 card due/);
   });
 
+  test('Countries sorts Difficulty and Recall now by raw FSRS values without changing saved progress', async t => {
+    const page = await open(t, { locale: 'en-US', timezoneId: 'UTC' });
+    const now = new Date('2026-05-03T12:00Z');
+    const lastReview = new Date('2026-05-01T12:00Z');
+    const scheduler = fsrs({ enable_fuzz: false });
+    const reviewed = scheduler.next(createEmptyCard(lastReview), lastReview, Rating.Good).card;
+    const cards = {
+      BR: { ...reviewed, difficulty: 4.04, stability: 2.101 },
+      CA: { ...reviewed, difficulty: 4.01, stability: 2.1 },
+      JP: { ...reviewed, difficulty: 9.98, stability: .8 },
+      KR: { ...reviewed, difficulty: 4.01, stability: 2.1 },
+      CN: createEmptyCard(lastReview),
+    };
+    await page.clock.setFixedTime(now);
+    await page.evaluate(cards => localStorage.setItem('flag-trainer:progress:v1', JSON.stringify({ version: 1, cards })), cards);
+    const before = await stored(page);
+    await page.goto(statsUrl());
+
+    const table = page.getByRole('table', { name: 'Countries', exact: true });
+    const difficulty = table.getByRole('button', { name: 'Difficulty', exact: true });
+    const recall = table.getByRole('button', { name: 'Recall now', exact: true });
+    const values = (country: string) => table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: country, exact: true }) }).getByRole('cell');
+    const names = () => table.getByRole('rowheader').allTextContents();
+    const assertSort = async (label: string, direction: string, first: string[]) => {
+      const sorted = table.locator('thead th[aria-sort]:not([aria-sort="none"])');
+      assert.equal(await sorted.count(), 1);
+      assert.equal(await sorted.getByRole('button', { name: label, exact: true }).count(), 1);
+      assert.equal(await sorted.getAttribute('aria-sort'), direction);
+      const actual = await names();
+      assert.deepEqual(actual.slice(0, first.length), first);
+      assert.deepEqual(actual.slice(first.length), initial.filter(name => !first.includes(name)));
+    };
+    const initial = await names();
+    assert.deepEqual(initial.slice(0, 3), ['Afghanistan', 'Albania', 'Algeria']);
+    assert.equal(initial.at(-1), 'Zimbabwe');
+    assert.equal(await table.getByRole('columnheader', { name: 'Stability', exact: true }).count(), 0);
+    assert.equal(await table.getByRole('columnheader', { name: 'Next review', exact: true }).count(), 1);
+    assert.equal(await table.locator('thead th[aria-sort]:not([aria-sort="none"])').count(), 0);
+    const percent = new Intl.NumberFormat('en-US', { style: 'percent' });
+    const expectedRecall = percent.format(scheduler.get_retrievability(cards.BR, now, false));
+    assert.deepEqual((await values('Brazil').allTextContents()).slice(0, 3), ['Learning', '4.0', expectedRecall]);
+    assert.equal(await values('Brazil').locator('time').getAttribute('datetime'), reviewed.due.toISOString());
+    assert.deepEqual((await values('Canada').allTextContents()).slice(1, 3), ['4.0', expectedRecall]);
+    for (const country of ['China', 'Afghanistan']) {
+      assert.deepEqual(await values(country).allTextContents(), ['Not started', '—', '—', '—']);
+    }
+
+    await recall.focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await difficulty.evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true);
+    await page.keyboard.press('Enter');
+    await assertSort('Difficulty', 'ascending', ['Canada', 'South Korea', 'Brazil', 'Japan']);
+    await page.keyboard.press('Space');
+    await assertSort('Difficulty', 'descending', ['Japan', 'Brazil', 'Canada', 'South Korea']);
+    await page.keyboard.press('Tab');
+    assert.equal(await recall.evaluate(el => el === document.activeElement), true);
+    const later = new Date('2026-05-10T12:00Z');
+    await page.clock.setFixedTime(later);
+    await page.keyboard.press('Enter');
+    await assertSort('Recall now', 'ascending', ['Japan', 'Canada', 'South Korea', 'Brazil']);
+    await page.keyboard.press('Space');
+    await assertSort('Recall now', 'descending', ['Brazil', 'Canada', 'South Korea', 'Japan']);
+    assert.equal(await values('Brazil').nth(2).textContent(), expectedRecall, 'sort uses the render instant');
+    assert.equal(await stored(page), before);
+    await page.reload();
+    assert.deepEqual(await names(), initial);
+    const laterRecall = percent.format(scheduler.get_retrievability(cards.BR, later, false));
+    assert.notEqual(laterRecall, expectedRecall);
+    assert.equal(await values('Brazil').nth(2).textContent(), laterRecall);
+    assert.equal(await stored(page), before);
+  });
+
+  test('Countries sort buttons and data fit a 320px touch viewport', async t => {
+    const page = await open(t, { viewport: { width: 320, height: 600 }, hasTouch: true, isMobile: true,
+      colorScheme: 'dark', locale: 'en-US', timezoneId: 'UTC' });
+    const now = new Date('2026-05-03T12:00Z');
+    const reviewed = fsrs().next(createEmptyCard(now), now, Rating.Good).card;
+    await page.clock.setFixedTime(now);
+    await page.evaluate(card => localStorage.setItem('flag-trainer:progress:v1', JSON.stringify({
+      version: 1, cards: {
+        CF: { ...card, due: '2026-09-30T12:45:00Z', scheduled_days: 14, difficulty: 10 },
+        JP: { ...card, difficulty: 10 },
+      },
+    })), reviewed);
+    await page.goto(statsUrl());
+    const table = page.getByRole('table', { name: 'Countries', exact: true });
+    for (const label of ['Difficulty', 'Recall now']) {
+      const button = table.getByRole('button', { name: label, exact: true });
+      const box = await button.boundingBox();
+      const header = await table.getByRole('columnheader', { name: label, exact: true }).boundingBox();
+      assert.ok(box && header);
+      assert.ok(box.width >= 44 && box.height >= 44, `${label} touch target is ${box.width}x${box.height}`);
+      assert.ok(box.x >= header.x && box.x + box.width <= header.x + header.width + 1);
+      await button.tap();
+      assert.equal(await table.getByRole('columnheader', { name: label, exact: true }).getAttribute('aria-sort'), 'ascending');
+      assert.equal(await table.getByRole('rowheader').first().textContent(), 'Central African Republic');
+    }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    const overflowing = await table.evaluate(table => Array.from(table.querySelectorAll('th, td')).flatMap(cell => {
+      const bounds = cell.getBoundingClientRect();
+      const selection = document.createRange();
+      selection.selectNodeContents(cell);
+      return Array.from(selection.getClientRects()).some(rect => rect.left < bounds.left - 1 || rect.right > bounds.right + 1)
+        ? [cell.textContent] : [];
+    }));
+    assert.deepEqual(overflowing, []);
+    const splitWords = await table.evaluate(table => {
+      const status = table.querySelector('thead tr')?.children[1];
+      const difficulty = Array.from(table.querySelectorAll('thead button')).find(button => button.textContent?.startsWith('Difficulty'));
+      return [status, difficulty, ...table.querySelectorAll('tbody tr:nth-child(-n+3) td:first-of-type span')].flatMap(element => {
+        const text = element?.firstChild;
+        if (!(text instanceof Text)) return [];
+        const selection = document.createRange();
+        return Array.from(text.data.matchAll(/\S+/g)).flatMap(match => {
+          selection.setStart(text, match.index);
+          selection.setEnd(text, match.index + match[0].length);
+          return selection.getClientRects().length > 1 ? [match[0]] : [];
+        });
+      });
+    });
+    assert.deepEqual(splitWords, []);
+  });
+
   test('Stats leaves pending Practice recovery untouched and shows independent empty states', async t => {
     const page = await open(t);
     const pending = '{"codes":["JP"],"revealed":0}';

@@ -23,7 +23,7 @@ function table(name: string, columns: readonly string[]) {
     header.scope = 'col';
     row.append(header);
   }
-  return { node, body: node.createTBody() };
+  return { node, headers: row.cells, body: node.createTBody() };
 }
 
 function rowWithHeading(body: HTMLTableSectionElement, name: string) {
@@ -35,6 +35,68 @@ function rowWithHeading(body: HTMLTableSectionElement, name: string) {
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const difficultyFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const percentFormat = new Intl.NumberFormat(undefined, { style: 'percent' });
+
+function countryTable(rows: ReturnType<typeof getStats>['rows']) {
+  const { node, headers, body } = table('Countries', ['Country', 'Status', 'Difficulty', 'Recall now', 'Next review']);
+  node.classList.add('stats-table--countries');
+  const entries = rows.map(({ country, status, due, difficulty, recall }) => {
+    const row = rowWithHeading(body, country.name);
+    const image = element('img', null, 'stats-flag');
+    image.alt = '';
+    image.loading = 'lazy';
+    image.src = `/${country.flag}`;
+    row.cells[0].prepend(image);
+    const stage = element('span', status, 'stats-status');
+    stage.dataset.status = status;
+    if (status === 'Learnt') stage.title = 'Last scheduled interval was at least 14 days';
+    row.insertCell().append(stage);
+    row.insertCell().textContent = difficulty === null ? '—' : difficultyFormat.format(difficulty);
+    row.insertCell().textContent = recall === null ? '—' : percentFormat.format(recall);
+    const next = row.insertCell();
+    if (due) {
+      const time = element('time', dateFormat.format(due));
+      time.dateTime = due.toISOString();
+      next.append(time);
+    } else next.textContent = '—';
+    return { row, difficulty, recall };
+  });
+
+  let activeSort: { header: HTMLTableCellElement; arrow: HTMLSpanElement } | undefined;
+  for (const [index, key, description] of [
+    [2, 'difficulty', 'Estimated difficulty: 1 is easiest, 10 is hardest.'],
+    [3, 'recall', 'Estimated chance of remembering this flag now.'],
+  ] as const) {
+    const header = headers[index];
+    const button = element('button', header.textContent, 'stats-sort');
+    const arrow = element('span', '↕');
+    arrow.setAttribute('aria-hidden', 'true');
+    button.append(arrow);
+    button.type = 'button';
+    button.title = description;
+    button.setAttribute('aria-description', description);
+    button.addEventListener('click', () => {
+      const ascending = header.getAttribute('aria-sort') !== 'ascending';
+      if (activeSort && activeSort.header !== header) {
+        activeSort.header.removeAttribute('aria-sort');
+        activeSort.arrow.textContent = '↕';
+      }
+      header.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
+      arrow.textContent = ascending ? '↑' : '↓';
+      activeSort = { header, arrow };
+      const sorted = [...entries].sort((a, b) => {
+        const left = a[key], right = b[key];
+        if (left === null) return right === null ? 0 : 1;
+        if (right === null) return -1;
+        return ascending ? left - right : right - left;
+      });
+      body.append(...sorted.map(entry => entry.row));
+    });
+    header.replaceChildren(button);
+  }
+  return node;
+}
 
 const progressStages = [...statuses].reverse();
 
@@ -98,30 +160,10 @@ export function renderStats(state: Progress, region: Region, now = new Date()) {
     for (const value of [...statuses.map(status => counts[status]), total]) row.insertCell().textContent = String(value);
   }
 
-  const countries = table('Countries', ['Country', 'Status', 'Next review']);
-  countries.node.classList.add('stats-table--countries');
-  for (const { country, status, due } of rows) {
-    const row = rowWithHeading(countries.body, country.name);
-    const image = element('img', null, 'stats-flag');
-    image.alt = '';
-    image.loading = 'lazy';
-    image.src = `/${country.flag}`;
-    row.cells[0].prepend(image);
-    const stage = element('span', status, 'stats-status');
-    stage.dataset.status = status;
-    if (status === 'Learnt') stage.title = 'Last scheduled interval was at least 14 days';
-    row.insertCell().append(stage);
-    const next = row.insertCell();
-    if (due) {
-      const time = element('time', dateFormat.format(due));
-      time.dateTime = due.toISOString();
-      next.append(time);
-    } else next.textContent = '—';
-  }
   const content = element('div', null, 'stats-content');
   content.append(overview, summary, calendars);
   if (region === 'world') content.append(regional.node);
-  content.append(countries.node);
+  content.append(countryTable(rows));
   return { content, renderCalendar: () => {
     let clearActive: ClearCalendar | undefined;
     const activate: ActivateCalendar = clear => {

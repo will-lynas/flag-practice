@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createEmptyCard } from 'ts-fsrs';
+import { createEmptyCard, fsrs } from 'ts-fsrs';
 import { addFive, getHeatmapData, grade, loadProgress } from '../src/engine.ts';
+import { getStats, statuses } from '../src/stats-data.ts';
 
 const now = new Date('2026-05-03T12:00Z');
 const regional = new Set(['JP', 'KR']);
@@ -28,8 +29,65 @@ test('country history excludes anonymous legacy attempts without deleting or ass
   }
 });
 
-test('status uses the scheduled interval, including for overdue cards', async () => {
-  const { getStats, statuses } = await import('../src/stats-data.ts');
+test('country rows expose raw difficulty and FSRS recall at the supplied instant only for reviewed cards', () => {
+  const yesterday = new Date('2026-05-01T12:00Z');
+  const enrolled = addFive({ version: 1, cards: {} }, ['JP', 'KR', 'CN'], yesterday);
+  const state = grade(grade(enrolled, 'JP', true, yesterday), 'KR', false, yesterday);
+  const before = JSON.stringify(state);
+  const rows = new Map(getStats(state, 'asia', now).rows.map(row => [row.country.code, row]));
+  const earlier = getStats(state, 'asia', yesterday).rows.find(row => row.country.code === 'JP');
+  const reference = fsrs({ enable_fuzz: false });
+  for (const code of ['JP', 'KR']) {
+    const card = state.cards[code];
+    const row = rows.get(code);
+    assert.ok(card && row);
+    assert.equal(row.difficulty, card.difficulty);
+    assert.equal(row.recall, reference.get_retrievability(card, now, false));
+    assert.ok(row.recall !== null && row.recall > 0 && row.recall < 1);
+  }
+  assert.equal(earlier?.recall, 1);
+  for (const code of ['CN', 'TW']) {
+    const row = rows.get(code);
+    assert.ok(row);
+    assert.equal(row.difficulty, null);
+    assert.equal(row.recall, null);
+  }
+  assert.equal(JSON.stringify(state), before);
+});
+
+test('out-of-range saved metrics are unavailable without changing the review status or due date', () => {
+  const state = grade(addFive({ version: 1, cards: {} }, ['JP'], now), 'JP', true, now);
+  const card = state.cards.JP;
+  assert.ok(card);
+  const rows = getStats({ cards: { JP: { ...card, difficulty: 11, stability: 0 } } }, 'asia', now).rows;
+  const japan = rows.find(row => row.country.code === 'JP');
+  assert.ok(japan);
+  assert.equal(japan.status, 'Learning');
+  assert.equal(japan.due, card.due);
+  assert.equal(japan.difficulty, null);
+  assert.equal(japan.recall, null);
+});
+
+test('same-day recall is unavailable for a saved reviewed card with tiny positive stability', () => {
+  const state = grade(addFive({ version: 1, cards: {} }, ['JP'], now), 'JP', true, now);
+  const card = state.cards.JP;
+  assert.ok(card);
+  const bytes = JSON.stringify({ ...state, cards: { JP: { ...card, stability: 1e-10 } } });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  try {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => bytes } });
+    const loaded = loadProgress({ strict: true });
+    assert.equal(loaded.cards.JP?.stability, 1e-10);
+    const japan = getStats(loaded, 'asia', now).rows.find(row => row.country.code === 'JP');
+    assert.ok(japan);
+    assert.equal(japan.recall, null);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+test('status uses the scheduled interval, including for overdue cards', () => {
   const newCard = createEmptyCard(now);
   const state = { cards: {
     JP: { ...newCard, last_review: now, scheduled_days: 14, due: new Date(+now - 1000) },

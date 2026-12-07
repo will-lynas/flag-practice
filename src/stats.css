@@ -94,13 +94,34 @@
 .stats-table :is(th, td):last-child { padding-inline-end: 0; }
 .stats-table--breakdown th:first-child { inline-size: 30%; }
 .stats-table--breakdown :is(th, td):not(:first-child) { text-align: end; }
-.stats-table--countries th:first-child { inline-size: 40%; }
-.stats-table--countries th:nth-child(2) { inline-size: 23%; }
+.stats-table--countries th:first-child { inline-size: 27%; }
+.stats-table--countries th:nth-child(2) { inline-size: 19%; }
+.stats-table--countries th:nth-child(3), .stats-table--countries th:nth-child(4) { inline-size: 17%; }
+.stats-table--countries :is(th, td):is(:nth-child(3), :nth-child(4)) { text-align: center; }
+.stats-table--countries thead th:has(.stats-sort) { padding-inline: 0; }
+.stats-sort {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .2rem;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  line-height: 1.15;
+}
+.stats-sort:hover { background: var(--tray); }
+.stats-table--countries [aria-sort] .stats-sort { color: var(--accent); }
 .stats-flag { inline-size: 1.25em; block-size: .9em; object-fit: contain; margin-inline-end: .4em; vertical-align: baseline; }
 .stats-status { color: var(--muted); }
 .stats-status[data-status='Learning'] { color: inherit; }
 .stats-status[data-status='Learnt'] { color: var(--correct, #166345); font-weight: 650; }
 .stats-table td, .stats-summary dd { font-variant-numeric: tabular-nums; }
+
+@media (max-width: 560px) {
+  .stats-sort { flex-direction: column; gap: .1rem; }
+}
 
 @media (max-width: 400px) {
   .stats-summary { gap: .45rem .55rem; }
@@ -108,4 +129,10 @@
   .stats-table :is(th, td) { padding-inline: .22rem; }
   .stats-table--breakdown th:first-child { inline-size: 25%; }
   .stats-table--breakdown thead th:nth-child(3) { white-space: nowrap; }
+  .stats-table--countries th:first-child { inline-size: 25%; }
+  .stats-table--countries th:nth-child(2) { inline-size: 20%; }
+  .stats-table--countries th:nth-child(3) { inline-size: 22%; }
+  .stats-table--countries th:nth-child(4) { inline-size: 16%; }
+  .stats-table--countries :is(th, td):nth-child(2) { padding-inline: .125rem; }
+  .stats-table--countries :is(tbody th, .stats-status, time) { font-size: .75rem; }
 }
