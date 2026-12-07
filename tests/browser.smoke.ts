@@ -109,7 +109,10 @@ test('the compact phone layout holds the flag and primary action in place across
   await option.tap();
   const nextButton = button(page, 'Next');
   assert.deepEqual(await stage.boundingBox(), originalStage);
-  assert.deepEqual(await nextButton.boundingBox(), submit);
+  const next = await nextButton.boundingBox();
+  assert.ok(submit && next);
+  // The action stays in place, but the different labels have different intrinsic widths.
+  assert.deepEqual([next.x, next.y, next.height], [submit.x, submit.y, submit.height]);
   assert.equal(await nextButton.evaluate(el => el === document.activeElement), true);
 });
 
@@ -474,6 +477,7 @@ test('a failed miss write saves the grade, retry and history together exactly on
   await button(page, 'Learn 5 flags').click();
   const input = await recall(page, 'us');
   const before = await stored(page);
+  const recent = page.getByRole('list', { name: 'Recent answers, oldest to newest', exact: true });
   await page.evaluate(key => {
     const setItem = Storage.prototype.setItem;
     let failOnce = true;
@@ -493,12 +497,15 @@ test('a failed miss write saves the grade, retry and history together exactly on
   await input.press('Enter');
   await heading(page, 'Couldn’t save progress');
   assert.equal(await stored(page), before);
+  assert.equal(await recent.count(), 0);
   await button(page, 'Try again').evaluate(control => {
     if (!(control instanceof HTMLButtonElement)) throw new Error('Expected a retry button');
     control.click();
     control.click();
   });
   await heading(page, 'Not quite: United States');
+  assert.equal(await recent.getByRole('listitem').count(), 1, 'Only the successful retry adds a marker');
+  assert.match(await recent.ariaSnapshot(), /Newest: Incorrect/);
   assert.equal(await page.evaluate(() => window.progressWrites), 1);
   const saved = parseSavedProgress(await stored(page));
   assert.equal(saved.cards.US.reps, 1);
@@ -590,4 +597,4 @@ export type BrowserHarness = {
 regionTests(test, { open, heading, button, flag, recall, stored });
 statsTests(test, { open, heading, stored, statsUrl: () => new URL('/stats', url).href });
 progressBarsTests(test, { open, stored, statsUrl: () => new URL('/stats', url).href });
-feedbackTests(test, { open, heading, button, flag, recall });
+feedbackTests(test, { open, heading, button, flag, recall, stored });

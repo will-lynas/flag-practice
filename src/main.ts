@@ -22,6 +22,8 @@ let screen: Screen | undefined;
 let wakeTimer: number | undefined;
 let region: Region = 'world';
 let inScope = new Set(byCode.keys());
+// Persisted schedules and review timestamps do not preserve exact outcomes.
+const recentAnswers: Outcome[] = [];
 
 function requiredElement(selector: string): HTMLElement {
   const node = document.querySelector(selector);
@@ -111,6 +113,27 @@ function button(label: string, action: () => void, className?: string) {
   return node;
 }
 
+function renderStage(stage: string) {
+  const row = element('div', '', 'stage-row');
+  row.append(element('p', stage, 'stage'));
+  if (!recentAnswers.length) return row;
+
+  const list = element('ol', '', 'recent-answers');
+  list.setAttribute('role', 'list');
+  list.setAttribute('aria-label', 'Recent answers, oldest to newest');
+  const labels = { correct: 'Correct', incorrect: 'Incorrect', skipped: 'Skipped' };
+  for (const [index, outcome] of recentAnswers.entries()) {
+    const newest = index === recentAnswers.length - 1;
+    const label = labels[outcome];
+    const item = element('li', '', 'recent-answer');
+    item.dataset.outcome = outcome;
+    item.append(element('span', newest ? `Newest: ${label}` : label, 'sr-only'));
+    list.append(item);
+  }
+  row.append(list);
+  return row;
+}
+
 function mount(view: Screen, title: string, ...content: Node[]) {
   window.clearTimeout(wakeTimer);
   screen = view;
@@ -119,9 +142,7 @@ function mount(view: Screen, title: string, ...content: Node[]) {
   const heading = element('h2', title);
   heading.id = 'screen-title';
   heading.tabIndex = -1;
-  const status = element('p', stage, 'stage');
-  if (!stage) status.hidden = true;
-  app.replaceChildren(status, heading, ...content);
+  app.replaceChildren(...(stage ? [renderStage(stage)] : []), heading, ...content);
   return heading;
 }
 
@@ -228,11 +249,14 @@ function showFeedback(view: Extract<Screen, { kind: 'feedback' }>) {
 
 function record(question: Question, answer: string | null) {
   const correct = answer === question.country.code;
+  const outcome = correct ? 'correct' : answer ? 'incorrect' : 'skipped';
   const updated = recordAttempt(progress(), question.country.code, correct);
   function save() {
     try { saveState(updated); }
     catch { return storageError(save); }
-    showFeedback({ kind: 'feedback', question, outcome: correct ? 'correct' : answer ? 'incorrect' : 'skipped' });
+    recentAnswers.push(outcome);
+    if (recentAnswers.length > 5) recentAnswers.shift();
+    showFeedback({ kind: 'feedback', question, outcome });
   }
   save();
 }

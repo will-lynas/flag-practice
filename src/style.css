@@ -16,6 +16,9 @@
   --focus: #276784;
   --correct: #276049;
   --incorrect: #8a382e;
+  --dot-correct: #427753;
+  --dot-incorrect: #a4514c;
+  --dot-skipped: #747474;
   --answer-height: 3rem;
 }
 
@@ -65,12 +68,35 @@ h2 {
 }
 .detail { color: var(--muted); margin-block-start: .5rem; }
 
+.stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-block: .25rem .5rem;
+}
 .stage {
   color: var(--muted);
   font-size: .875rem;
   font-variant-numeric: tabular-nums;
-  margin-block: .25rem .5rem;
 }
+.recent-answers {
+  display: flex;
+  flex: none;
+  gap: .3125rem;
+  list-style: none;
+  margin: 0;
+  margin-inline-end: .125rem;
+  padding: 0;
+}
+.recent-answer {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background-color: var(--dot-skipped);
+}
+.recent-answer[data-outcome="correct"] { background-color: var(--dot-correct); }
+.recent-answer[data-outcome="incorrect"] { background-color: var(--dot-incorrect); }
 
 .flag-tray {
   display: grid;
@@ -203,6 +229,9 @@ button:disabled { opacity: .55; cursor: default; }
     --accent: var(--muted);
     --focus: #9bcde3;
     --tray: rgb(255 255 255 / .08);
+    --dot-correct: #79ad87;
+    --dot-incorrect: #d38178;
+    --dot-skipped: #a3a3a3;
   }
   :root:has(#trainer .result[data-outcome="correct"]) {
     --feedback-canvas: #203e30;
