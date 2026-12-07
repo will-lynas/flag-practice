@@ -15,7 +15,7 @@ const manifest = () => {
   }));
 };
 
-test('production builds repeat byte-for-byte and ship all 197 flags and license notices', () => {
+test('production builds repeat byte-for-byte and ship original flags, recall variants and license notices', () => {
   const build = () => execSync('npm run build', { cwd: root });
   build();
   const first = manifest();
@@ -25,6 +25,18 @@ test('production builds repeat byte-for-byte and ship all 197 flags and license 
   assert.equal(files.length, 197);
   assert.deepEqual(files, countries.map(country => country.flag.split('/').at(-1)).sort());
   for (const { flag } of countries) assert.deepEqual(read(dist, flag), read(root, flag), flag);
+  const variants = readdirSync(new URL('assets/recall-flags/', dist)).sort();
+  assert.deepEqual(variants, ['af', 'bn', 'bo', 'cr', 'do', 'eg', 'ni', 'py', 'sv'].map(code => `${code}.svg`));
+  const viewBox = (svg: Buffer) => svg.toString().match(/<svg\b[^>]*\bviewBox="([^"]+)"/u)?.[1];
+  for (const filename of variants) {
+    const path = `assets/recall-flags/${filename}`;
+    const recall = read(dist, path);
+    const original = read(dist, `assets/flags/${filename}`);
+    assert.deepEqual(recall, read(root, path), path);
+    assert.notDeepEqual(recall, original, path);
+    assert.ok(viewBox(original), filename);
+    assert.equal(viewBox(recall), viewBox(original), filename);
+  }
   for (const notice of ['LICENSE', 'ATTRIBUTIONS.md', 'LICENSES/ts-fsrs-MIT.txt']) {
     assert.deepEqual(read(dist, notice), read(root, notice), notice);
   }

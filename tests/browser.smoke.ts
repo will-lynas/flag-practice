@@ -36,7 +36,7 @@ test.before(async () => {
   else {
     const listener = createServer(async (request, response) => {
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
-      const asset = /^\/assets\/(?:flags\/[a-z]{2}\.svg|[\w-]+\.(?:js|css))$/u.test(path);
+      const asset = /^\/assets\/(?:(?:flags|recall-flags)\/[a-z]{2}\.svg|[\w-]+\.(?:js|css))$/u.test(path);
       const file = ['/', '/stats', '/stats/'].includes(path) ? 'index.html' : asset ? path.slice(1) : '';
       const extension = file.split('.').at(-1);
       const type = extension && types[extension];
@@ -116,13 +116,12 @@ test('the compact phone layout holds the flag and primary action in place across
   assert.equal(await nextButton.evaluate(el => el === document.activeElement), true);
 });
 
-async function flag(page: Page, code: string, alt: string) {
+async function flag(page: Page, code: string, alt: string, directory = 'flags') {
   const img = page.getByRole('img', { name: alt, exact: true });
   await img.waitFor();
-  await page.waitForFunction(c => {
-    const img = document.querySelector<HTMLImageElement>('main img');
-    return img?.complete && img.naturalWidth > 0 && new URL(img.src).pathname === `/assets/flags/${c}.svg`;
-  }, code);
+  await img.evaluate((el: HTMLImageElement) => el.decode());
+  assert.equal(await img.evaluate((el: HTMLImageElement) => new URL(el.currentSrc).pathname),
+    `/assets/${directory}/${code}.svg`);
 }
 
 async function recall(page: Page, code: string) {
@@ -255,7 +254,7 @@ test('finishing a batch focuses Learn 5 more and Enter starts the next batch', a
 const retryClock = new Date('2026-05-03T12:00:00Z');
 const scheduler = fsrs({ enable_fuzz: false });
 
-async function dueFixture(page: Page, cards: Record<string, Date>) {
+async function dueFixture(page: Page, cards: Record<string, Date>, region = 'europe') {
   await page.clock.setFixedTime(retryClock);
   const learned = new Date('2026-04-01T12:00:00Z');
   const initial = scheduler.next(createEmptyCard(learned), learned, Rating.Good).card;
@@ -263,13 +262,64 @@ async function dueFixture(page: Page, cards: Record<string, Date>) {
   assert.equal(review.state, State.Review);
   const bytes = JSON.stringify({ version: 1, cards: Object.fromEntries(
     Object.entries(cards).map(([code, due]) => [code, { ...review, due }])) });
-  await page.evaluate(([key, value]) => {
+  await page.evaluate(([key, value, region]) => {
     localStorage.setItem(key, value);
-    localStorage.setItem('flag-trainer.ui.region', 'europe');
-  }, [progressKey, bytes]);
+    localStorage.setItem('flag-trainer.ui.region', region);
+  }, [progressKey, bytes, region]);
   await page.reload();
   return review;
 }
+
+for (const [code, name, outcome] of [
+  ['SV', 'El Salvador', 'Correct'], ['NI', 'Nicaragua', 'Not quite'],
+  ['PY', 'Paraguay', 'Skipped'], ['AF', 'Afghanistan', 'Correct'], ['BN', 'Brunei', 'Correct'],
+  ['BO', 'Bolivia', 'Correct'], ['CR', 'Costa Rica', 'Correct'],
+  ['DO', 'Dominican Republic', 'Correct'], ['EG', 'Egypt', 'Correct'],
+]) {
+  test(`${name} shows the obscured flag on recall and the original on reveal`, async t => {
+    const page = await open(t);
+    await dueFixture(page, { [code]: retryClock }, 'world');
+    await heading(page, 'Which country uses this flag?');
+    await flag(page, code.toLowerCase(), 'Flag to identify', 'recall-flags');
+    const image = page.locator('.flag');
+    const geometry = () => image.evaluate((img: HTMLImageElement) => {
+      const { x, y, width, height } = img.getBoundingClientRect();
+      return { x, y, width, height, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight };
+    });
+    const before = await geometry();
+    if (outcome === 'Skipped') await button(page, 'Don’t know').click();
+    else {
+      const input = page.getByRole('combobox', { name: 'Country' });
+      await input.fill(outcome === 'Correct' ? name : 'Canada');
+      await input.press('Enter');
+    }
+    await heading(page, `${outcome}: ${name}`);
+    await flag(page, code.toLowerCase(), `Flag of ${name}`);
+    assert.deepEqual(await geometry(), before);
+  });
+}
+
+test('recall image failure and retry never request the original flag, even without CSS', async t => {
+  const page = await open(t);
+  let blocked = true;
+  const requests: string[] = [];
+  await page.route(/\/assets\/.*\.(?:css|svg)$/u, route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('.css')) return route.abort();
+    requests.push(path);
+    return blocked ? route.abort() : route.continue();
+  });
+  await dueFixture(page, { SV: retryClock }, 'world');
+  await page.getByText('Flag image unavailable.').waitFor({ state: 'attached' });
+  await page.waitForFunction(() => !document.querySelector<HTMLElement>('.image-error')?.hidden);
+  assert.equal(await button(page, 'Submit').isDisabled(), true);
+  assert.equal(await button(page, 'Don’t know').isDisabled(), true);
+  blocked = false;
+  await button(page, 'Retry image').click();
+  await flag(page, 'sv', 'Flag to identify', 'recall-flags');
+  assert.deepEqual(requests, ['/assets/recall-flags/sv.svg', '/assets/recall-flags/sv.svg']);
+  assert.equal(await button(page, 'Submit').isEnabled(), true);
+});
 
 test('due reviews retry after the remaining due flags without leaking across regions or pulling future flags', async t => {
   const page = await open(t);

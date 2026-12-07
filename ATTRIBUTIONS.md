@@ -14,6 +14,8 @@ Snapshot archive SHA-256: `a0e028783137dba7e667b44366723e19dae50dbdfc0def2df653c
 
 Only the 197 SVGs were extracted. The SVGs passed an XML allowlist audit for static SVG markup and local fragment references. No scripts, event handlers, external references, XML directives, or embedded personal metadata were found. The offline tests pin the audited SVG bytes with SHA-256.
 
+The separate SVGs in `assets/recall-flags/` are local edits of those same originals, with a blur applied only to name-bearing lettering. The quiz uses them until the answer is revealed. All originals in `assets/flags/` are unchanged.
+
 ## Scheduler
 
 The browser bundle includes [ts-fsrs 5.4.2](https://www.npmjs.com/package/ts-fsrs/v/5.4.2), distributed under the [MIT license](LICENSES/ts-fsrs-MIT.txt).

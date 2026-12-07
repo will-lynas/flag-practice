@@ -61,7 +61,7 @@ export function regionTests(test: typeof nodeTest, { open, heading, button, flag
     await region(page).selectOption('africa');
     await page.reload();
     assert.equal(await region(page).inputValue(), 'africa');
-    await flag(page, 'eg', 'Flag to identify');
+    await flag(page, 'eg', 'Flag to identify', 'recall-flags');
     await region(page).selectOption('europe');
     await flag(page, 'gb', 'Flag to identify');
     await region(page).selectOption('north-america');

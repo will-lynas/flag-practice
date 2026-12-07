@@ -6,6 +6,7 @@ import type { Country, Region } from './countries.ts';
 
 const app = requiredElement('#trainer');
 const byCode = new Map(countries.map(country => [country.code, country]));
+const recallFlagCodes = new Set(['AF', 'BN', 'BO', 'CR', 'DO', 'EG', 'NI', 'PY', 'SV']);
 const pendingKey = 'flag-trainer.ui.pending.v1';
 const regionKey = 'flag-trainer.ui.region';
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -164,13 +165,16 @@ function retryRow(control: HTMLButtonElement) {
 function flagTray(country: Country, revealed: boolean, controls: HTMLButtonElement[] = []) {
   const tray = element('div', '', 'flag-tray');
   const image = element('img', '', 'flag');
+  // Keep the obscuring in the asset so missing CSS or a retry cannot give away the answer.
+  const source = !revealed && recallFlagCodes.has(country.code)
+    ? `assets/recall-flags/${country.code.toLowerCase()}.svg` : country.flag;
   image.alt = revealed ? `Flag of ${country.name}` : 'Flag to identify';
   const error = element('div', '', 'image-error');
   const message = element('p', 'Flag image unavailable.');
   message.setAttribute('role', 'status');
   const retry = button('Retry image', () => {
     image.removeAttribute('src');
-    image.src = country.flag;
+    image.src = source;
   }, 'secondary');
   error.append(message, retry);
   error.hidden = true;
@@ -186,7 +190,7 @@ function flagTray(country: Country, revealed: boolean, controls: HTMLButtonEleme
     for (const control of controls) control.disabled = true;
   });
   tray.append(image, error);
-  image.src = country.flag;
+  image.src = source;
   return tray;
 }
 

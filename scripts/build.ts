@@ -25,6 +25,6 @@ for (const [path, { entryPoint }] of Object.entries(metafile.outputs)) {
   html = html.replace(`"./${entryPoint}"`, `"./${path.slice('dist/'.length)}"`);
 }
 await writeFile(new URL('index.html', dist), html);
-for (const path of ['assets/flags', 'LICENSE', 'LICENSES', 'ATTRIBUTIONS.md']) {
+for (const path of ['assets/flags', 'assets/recall-flags', 'LICENSE', 'LICENSES', 'ATTRIBUTIONS.md']) {
   await cp(new URL(path, root), new URL(path, dist), { recursive: true });
 }
