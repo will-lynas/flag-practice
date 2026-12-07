@@ -306,6 +306,7 @@ function showRecall(question: Question, focus: boolean) {
   form.append(combobox, actions, message, announcement);
 
   let matches: Country[] = [];
+  let typoOnly = false;
   let options: HTMLLIElement[] = [];
   let active = -1;
   let composing = false;
@@ -336,6 +337,7 @@ function showRecall(question: Question, focus: boolean) {
     list.hidden = true;
     list.replaceChildren();
     matches = [];
+    typoOnly = false;
     options = [];
     announcement.textContent = '';
   }
@@ -353,7 +355,9 @@ function showRecall(question: Question, focus: boolean) {
     close();
     const query = input.value.trim();
     if (!/[\p{L}\p{N}]/u.test(query)) return;
-    matches = searchCountries(query).slice(0, 8);
+    const suggestions = searchCountries(query);
+    matches = suggestions.countries.slice(0, 8);
+    typoOnly = suggestions.typoOnly;
     if (!matches.length) {
       announcement.textContent = 'No suggestions.';
       return;
@@ -395,7 +399,7 @@ function showRecall(question: Question, focus: boolean) {
       event.preventDefault();
       if (!event.repeat) {
         if (active >= 0) choose(matches[active]);
-        else submitAnswer(!list.hidden && matches.length === 1 ? matches[0] : undefined);
+        else submitAnswer(!list.hidden && !typoOnly && matches.length === 1 ? matches[0] : undefined);
       }
     } else if (event.key === 'Escape' && !list.hidden) {
       event.preventDefault();

@@ -1,5 +1,6 @@
 // Familiar flags first (editorial order), then the rest by English display name.
 // Codes are ISO 3166-1 alpha-2 except for Kosovo's user-assigned XK.
+import editDistance from 'damerau-levenshtein';
 type CountryRow = [code: string, name: string, ...aliases: string[]];
 
 export interface Country {
@@ -254,6 +255,8 @@ const searchIndex = countries.map((country, order) => ({
   code: normalize(country.code),
   name: normalize(country.name),
   aliases: country.aliases.map(normalize),
+  // Initialisms (e.g. DPRK) are accepted as written, not typo-corrected.
+  typoNames: [country.name, ...country.aliases.filter(alias => !/^[A-Z]+$/u.test(alias))].map(normalize),
 }));
 
 export function resolveCountry(query: unknown): Country | null {
@@ -272,9 +275,9 @@ function matchRank(text: string, query: string) {
   return Infinity;
 }
 
-export function searchCountries(query: unknown): Country[] {
+export function searchCountries(query: unknown): { countries: Country[]; typoOnly: boolean } {
   const needle = typeof query === 'string' ? normalize(query) : '';
-  if (!needle) return [];
+  if (!needle) return { countries: [], typoOnly: false };
 
   const matches = [];
   for (const entry of searchIndex) {
@@ -284,5 +287,29 @@ export function searchCountries(query: unknown): Country[] {
     if (Number.isFinite(rank)) matches.push({ entry, rank });
   }
   matches.sort((a, b) => a.rank - b.rank || a.entry.order - b.entry.order);
+  if (matches.length) return { countries: matches.map(({ entry }) => entry.country), typoOnly: false };
+
+  const similar = typoSuggestions(needle);
+  return { countries: similar, typoOnly: similar.length > 0 };
+}
+
+function typoSuggestions(needle: string): Country[] {
+  const letters = needle.replaceAll(' ', '').length;
+  if (letters < 4 || !/^[\p{L} ]+$/u.test(needle)) return [];
+
+  const matches = [];
+  for (const entry of searchIndex) {
+    let distance = Infinity;
+    for (const text of entry.typoNames) {
+      if (text.length < 4) continue;
+      // Only compare full names/aliases of similar length; short guesses get one edit.
+      const limit = letters >= 8 && text.length >= 8 ? 2 : 1;
+      if (Math.abs(text.length - needle.length) > limit) continue;
+      const { steps } = editDistance(needle, text);
+      if (steps <= limit) distance = Math.min(distance, steps);
+    }
+    if (Number.isFinite(distance)) matches.push({ entry, distance });
+  }
+  matches.sort((a, b) => a.distance - b.distance || a.entry.order - b.entry.order);
   return matches.map(({ entry }) => entry.country);
 }

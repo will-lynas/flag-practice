@@ -37,7 +37,7 @@ test('production builds repeat byte-for-byte and ship original flags, recall var
     assert.ok(viewBox(original), filename);
     assert.equal(viewBox(recall), viewBox(original), filename);
   }
-  for (const notice of ['LICENSE', 'ATTRIBUTIONS.md', 'LICENSES/ts-fsrs-MIT.txt']) {
+  for (const notice of ['LICENSE', 'ATTRIBUTIONS.md', 'LICENSES/ts-fsrs-MIT.txt', 'LICENSES/damerau-levenshtein-BSD-2-Clause.txt']) {
     assert.deepEqual(read(dist, notice), read(root, notice), notice);
   }
   const html = read(dist, 'index.html').toString();

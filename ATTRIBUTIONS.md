@@ -19,3 +19,7 @@ The separate SVGs in `assets/recall-flags/` are local edits of those same origin
 ## Scheduler
 
 The browser bundle includes [ts-fsrs 5.4.2](https://www.npmjs.com/package/ts-fsrs/v/5.4.2), distributed under the [MIT license](LICENSES/ts-fsrs-MIT.txt).
+
+## Country suggestions
+
+Typo suggestions use [damerau-levenshtein 1.0.8](https://www.npmjs.com/package/damerau-levenshtein/v/1.0.8), distributed under the [BSD 2-Clause license](LICENSES/damerau-levenshtein-BSD-2-Clause.txt).

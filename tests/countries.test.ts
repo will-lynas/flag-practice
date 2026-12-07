@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import { countries, searchCountries } from '../src/countries.ts';
+import { countries, resolveCountry, searchCountries } from '../src/countries.ts';
 
-const codesFor = (query: unknown) => searchCountries(query).map(country => country.code);
+const suggestionsFor = (query: unknown) => searchCountries(query).countries;
+const codesFor = (query: unknown) => suggestionsFor(query).map(country => country.code);
 
 test('blank, punctuation-only, and non-string inputs produce no suggestions', () => {
   for (const query of ['', ' \n\t ', '… --', '&', null, undefined, 42]) {
-    assert.deepEqual(searchCountries(query), [], String(query));
+    assert.deepEqual(suggestionsFor(query), [], String(query));
   }
 });
 
@@ -48,11 +49,38 @@ test('exact answers precede prefixes, then word starts, then infixes', () => {
 });
 
 test('matches return the original country records once; unrelated text returns none', () => {
-  const results = searchCountries('united');
+  const results = suggestionsFor('united');
   assert.ok(results.length >= 3);
   for (const item of results) assert.ok(countries.includes(item));
   assert.equal(new Set(results).size, results.length);
-  assert.deepEqual(searchCountries('not a country xyz'), []);
+  assert.deepEqual(suggestionsFor('not a country xyz'), []);
+});
+
+test('one- and two-edit typos in names and aliases suggest countries but never resolve exactly', () => {
+  for (const [query, expected] of [
+    ['Untied States', 'US'], ['Unitd Sttaes', 'US'], ['Cnada', 'CA'], ['Canadda', 'CA'],
+    ['Jopan', 'JP'], ['Hollnad', 'NL'], ['CÔTE D’IOVIRE', 'CI'],
+  ]) {
+    assert.equal(codesFor(query)[0], expected, query);
+    assert.equal(searchCountries(query).typoOnly, true, query);
+    assert.equal(resolveCountry(query), null, query);
+  }
+});
+
+test('fuzzy search rejects short, code-like, and distant guesses without affecting direct hits', () => {
+  for (const query of ['Fii', 'FR4NCE', 'DPRL', 'FYRON', 'qatqq', 'zzzzzz', 'not a country xyz', 'a'.repeat(1_000)]) {
+    assert.deepEqual(codesFor(query), [], query);
+  }
+  assert.deepEqual(codesFor('niger'), ['NE', 'NG']);
+  assert.equal(searchCountries('niger').typoOnly, false);
+  assert.equal(codesFor('U.K.')[0], 'GB');
+  assert.equal(resolveCountry('D.P.R.K.')?.code, 'KP');
+  assert.deepEqual(codesFor('Fij'), ['FJ']);
+});
+
+test('fuzzy ties follow catalogue order and do not duplicate countries', () => {
+  assert.deepEqual(codesFor('Austrlia').slice(0, 2), ['AU', 'AT']);
+  assert.equal(codesFor('Czech Repulbic').filter(code => code === 'CZ').length, 1);
 });
 
 test('codes cover the 193 UN members, both UN observers, Taiwan and Kosovo exactly once', () => {
@@ -87,8 +115,8 @@ test('country records contain only scrubbed names, aliases, codes and relative f
       assert.equal(entry, entry.normalize('NFC'), code);
     }
     assert.equal(flag, `assets/flags/${code.toLowerCase()}.svg`);
-    assert.equal(searchCountries(name)[0], country);
-    assert.equal(searchCountries(code)[0], country);
+    assert.equal(suggestionsFor(name)[0], country);
+    assert.equal(suggestionsFor(code)[0], country);
   }
 });
 

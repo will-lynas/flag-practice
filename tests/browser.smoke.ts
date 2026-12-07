@@ -478,6 +478,96 @@ test('Enter submits the only visible partial match without highlighting it', asy
   await recall(page, 'gb');
 });
 
+test('a lone typo suggestion is not graded by bare Enter, even after reopening', async t => {
+  const page = await open(t);
+  await button(page, 'Learn 5 flags').click();
+  const input = await recall(page, 'us');
+  const option = page.getByRole('option', { name: 'United States', exact: true });
+  const before = await stored(page);
+
+  await input.fill('Untied States');
+  await option.waitFor();
+  assert.equal(await input.getAttribute('aria-activedescendant'), null);
+  await input.press('Escape');
+  assert.equal(await option.count(), 0);
+  await input.press('Enter');
+  await option.waitFor();
+  assert.equal(await stored(page), before);
+  await button(page, 'Submit').click();
+  await option.waitFor();
+  assert.equal(await stored(page), before);
+  await input.press('Enter');
+  assert.equal(await stored(page), before);
+
+  await input.press('ArrowDown');
+  assert.equal(await option.getAttribute('aria-selected'), 'true');
+  await input.fill('United Sattes');
+  assert.equal(await input.getAttribute('aria-activedescendant'), null);
+  await input.press('ArrowDown');
+  assert.equal(await input.getAttribute('aria-activedescendant'), await option.getAttribute('id'));
+  assert.equal(await option.getAttribute('aria-selected'), 'true');
+  await input.press('Enter');
+  await heading(page, 'Correct: United States');
+  assert.equal(parseSavedProgress(await stored(page)).reviewLog?.length, 1);
+});
+
+test('Enter selects the highlighted first of multiple typo suggestions', async t => {
+  const page = await open(t);
+  await dueFixture(page, { AT: retryClock });
+  const input = await recall(page, 'at');
+  const list = page.getByRole('listbox', { name: 'Country suggestions' });
+  const options = list.getByRole('option');
+
+  await input.fill('Austrila');
+  assert.deepEqual(await options.allTextContents(), ['Austria', 'Australia']);
+  assert.equal(await input.getAttribute('aria-activedescendant'), await options.first().getAttribute('id'));
+  assert.deepEqual(await list.getByRole('option', { selected: true }).allTextContents(), ['Austria']);
+  assert.notEqual(await options.first().evaluate(el => getComputedStyle(el).boxShadow), 'none');
+  await page.keyboard.press('Enter');
+  await heading(page, 'Correct: Austria');
+  assert.equal(parseSavedProgress(await stored(page)).reviewLog?.length, 1);
+});
+
+test('dismissing multiple typo suggestions prevents grading and arrows can override the default', async t => {
+  const page = await open(t);
+  await dueFixture(page, { AT: retryClock });
+  const input = await recall(page, 'at');
+  const list = page.getByRole('listbox', { name: 'Country suggestions' });
+  const active = list.getByRole('option', { selected: true });
+  const before = await stored(page);
+
+  await input.fill('Austrlia');
+  assert.deepEqual(await list.getByRole('option').allTextContents(), ['Australia', 'Austria']);
+  await page.keyboard.press('Escape');
+  assert.equal(await list.count(), 0);
+  assert.equal(await input.getAttribute('aria-activedescendant'), null);
+  await page.keyboard.press('Enter');
+  assert.equal(await input.getAttribute('aria-invalid'), 'true');
+  assert.equal(await stored(page), before);
+  assert.deepEqual(await active.allTextContents(), ['Australia']);
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowDown');
+  assert.deepEqual(await active.allTextContents(), ['Australia']);
+  await page.keyboard.press('ArrowDown');
+  assert.deepEqual(await active.allTextContents(), ['Austria']);
+  assert.equal(await input.getAttribute('aria-activedescendant'), await active.getAttribute('id'));
+  await page.keyboard.press('Enter');
+  await heading(page, 'Correct: Austria');
+  assert.equal(parseSavedProgress(await stored(page)).reviewLog?.length, 1);
+});
+
+test('tapping a visible typo suggestion submits it without a network lookup', async t => {
+  const page = await open(t, { viewport: { width: 390, height: 382 }, isMobile: true, hasTouch: true });
+  await button(page, 'Learn 5 flags').click();
+  const input = await recall(page, 'us');
+  await page.context().setOffline(true);
+  await input.fill('Untied States');
+  await page.getByRole('option', { name: 'United States', exact: true }).tap();
+  await heading(page, 'Correct: United States');
+  assert.equal(parseSavedProgress(await stored(page)).reviewLog?.length, 1);
+});
+
 test('opts only the answer input out of 1Password while keeping app suggestions', async t => {
   const page = await open(t);
   await button(page, 'Learn 5 flags').click();
