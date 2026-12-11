@@ -222,6 +222,7 @@ test('guesses the first five without revealing answers, resumes on reload, and k
   await recall(page, 'de');
   assert.equal(await page.locator('.stage').textContent(), 'New · 5 remaining');
   await page.clock.setFixedTime(new Date(cards.GB.due));
+  await page.addInitScript(() => { Math.random = () => 0; });
   await page.reload();
   await recall(page, 'gb');
   assert.equal(await button(page, 'Learn 5 more').count(), 0);
@@ -321,6 +322,18 @@ test('recall image failure and retry never request the original flag, even witho
   assert.equal(await button(page, 'Submit').isEnabled(), true);
 });
 
+async function expectReviewDraws(page: Page, cases: ReadonlyArray<readonly [number, string]>, count: number) {
+  const before = await stored(page);
+  await page.addInitScript(() => { Math.random = () => Number(location.hash.slice(1)); });
+  for (const [draw, code] of cases) {
+    await page.evaluate(draw => { location.hash = String(draw); }, draw);
+    await page.reload();
+    await recall(page, code);
+    assert.equal(await page.locator('.stage').textContent(), `Review · ${count} due`);
+    assert.equal(await stored(page), before);
+  }
+}
+
 test('samples across the eligible due reviews and keeps the selected flag until answered', async t => {
   const page = await open(t);
   const older = new Date('2026-05-01T12:00:00Z');
@@ -342,16 +355,7 @@ test('samples across the eligible due reviews and keeps the selected flag until 
   };
   const bytes = JSON.stringify(fixture);
   await page.evaluate(([key, bytes]) => localStorage.setItem(key, bytes), [progressKey, bytes]);
-  await page.addInitScript(() => { Math.random = () => Number(location.hash.slice(1)); });
-
-  // On fresh loads the same saved pool yields the first, middle and last eligible cards.
-  for (const [draw, code] of [[0, 'gb'], [0.34, 'fr'], [0.999, 'it']] as const) {
-    await page.evaluate(draw => { location.hash = String(draw); }, draw);
-    await page.reload();
-    await recall(page, code);
-    assert.equal(await page.locator('.stage').textContent(), 'Review · 3 due');
-    assert.equal(await stored(page), bytes);
-  }
+  await expectReviewDraws(page, [[0, 'gb'], [0.34, 'fr'], [0.999, 'it']], 3);
 
   const input = page.getByRole('combobox', { name: 'Country' });
   await page.evaluate(() => { Math.random = () => 0; window.dispatchEvent(new Event('focus')); });
@@ -372,20 +376,38 @@ test('samples across the eligible due reviews and keeps the selected flag until 
   assert.deepEqual(saved.retryQueue, ['DE']);
 });
 
-test('normal review draws do not leap over due FSRS learning and relearning steps', async t => {
+test('equally due learning flags from a first batch can each be drawn for review', async t => {
+  const page = await open(t);
+  const learning = scheduler.next(createEmptyCard(retryClock), retryClock, Rating.Good).card;
+  assert.equal(learning.state, State.Learning);
+  await page.clock.setFixedTime(learning.due);
+  const cards = { JP: learning, CA: learning, FR: learning };
+  await page.evaluate(({ key, cards }) => localStorage.setItem(key, JSON.stringify({ version: 1, cards })), { key: progressKey, cards });
+  await expectReviewDraws(page, [[0.01, 'jp'], [0.51, 'ca'], [0.99, 'fr']], 3);
+});
+
+test('mixed-state review draws include due steps but exclude future steps', async t => {
   const page = await open(t);
   const oldest = new Date('2026-04-30T12:00:00Z');
   const review = await dueFixture(page, { GB: oldest });
   const learned = new Date('2026-05-01T11:00:00Z');
   const learning = scheduler.next(createEmptyCard(learned), learned, Rating.Good).card;
-  const relearning = scheduler.next(review, learned, Rating.Again).card;
+  const missed = new Date('2026-05-02T11:00:00Z');
+  const relearning = scheduler.next(review, missed, Rating.Again).card;
   assert.equal(learning.state, State.Learning);
   assert.equal(relearning.state, State.Relearning);
-  const cards = { GB: { ...review, due: oldest }, FR: { ...review, due: retryClock }, IT: learning, ES: relearning };
+  const future = new Date('2026-05-10T12:00:00Z');
+  const cards = { GB: { ...review, due: oldest }, IT: learning, ES: relearning,
+    FR: { ...learning, due: future }, NL: { ...relearning, due: future } };
   await page.evaluate(({ key, cards }) => localStorage.setItem(key, JSON.stringify({ version: 1, cards })), { key: progressKey, cards });
-  await page.addInitScript(() => { Math.random = () => 0.999; });
-  await page.reload();
-  for (const [code, name] of [['gb', 'United Kingdom'], ['it', 'Italy'], ['es', 'Spain'], ['fr', 'France']]) {
+  const before = parseSavedProgress(await stored(page));
+  await expectReviewDraws(page, [[0.01, 'gb'], [0.51, 'it'], [0.99, 'es']], 3);
+
+  // Returning from Stats must not resample the current relearning card.
+  await page.evaluate(() => { Math.random = () => 0; });
+  await page.getByRole('link', { name: 'Stats', exact: true }).click();
+  await page.getByRole('link', { name: 'Practice', exact: true }).click();
+  for (const [code, name] of [['es', 'Spain'], ['gb', 'United Kingdom'], ['it', 'Italy']]) {
     const input = await recall(page, code);
     await input.fill(name);
     await input.press('Enter');
@@ -393,7 +415,10 @@ test('normal review draws do not leap over due FSRS learning and relearning step
     await button(page, 'Next').click();
   }
   await heading(page, 'No reviews due');
-  assert.deepEqual(parseSavedProgress(await stored(page)).reviewCountries, { 0: 'GB', 1: 'IT', 2: 'ES', 3: 'FR' });
+  const saved = parseSavedProgress(await stored(page));
+  assert.deepEqual(saved.reviewCountries, { 0: 'ES', 1: 'GB', 2: 'IT' });
+  assert.deepEqual(saved.cards.FR, before.cards.FR);
+  assert.deepEqual(saved.cards.NL, before.cards.NL);
 });
 
 test('due reviews retry after the remaining due flags without leaking across regions or pulling future flags', async t => {

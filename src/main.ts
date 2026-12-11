@@ -1,4 +1,3 @@
-import { State } from 'ts-fsrs';
 import { loadProgress, saveProgress, getDue, nextDue, addFive, getPracticeQueues, recordAttempt, isRecord } from './engine.ts';
 import { countries, countriesIn, regions, resolveCountry, searchCountries } from './countries.ts';
 import { renderStats } from './stats.ts';
@@ -431,11 +430,8 @@ function showNext(focus = true) {
   const reviews = due.filter(code => state.cards[code]?.last_review);
   const resume = pausedReview?.region === region ? pausedReview.code : undefined;
   pausedReview = undefined;
-  // Sample only the normal reviews ahead of the next due learning/relearning step.
-  const step = reviews.findIndex(code => state.cards[code]?.state !== State.Review);
-  const poolSize = step === -1 ? reviews.length : step;
   const review = resume && reviews.includes(resume) ? resume
-    : reviews[poolSize > 1 ? Math.floor(Math.random() * poolSize) : 0];
+    : reviews[reviews.length > 1 ? Math.floor(Math.random() * reviews.length) : 0];
   const code = review ?? due[0] ?? retries[0];
   if (code !== undefined) {
     // The queues were filtered to the selected region of this catalogue.
@@ -459,7 +455,7 @@ function renderView(focus: boolean) {
   if (path === '/stats') {
     if (screen?.kind === 'recall') {
       const { code } = screen.question.country;
-      if (state.cards[code]?.state === State.Review) pausedReview = { region, code };
+      if (state.cards[code]?.last_review) pausedReview = { region, code };
     }
     const { content, renderCalendar } = renderStats(state, region);
     const heading = mount({ kind: 'stats' }, 'Stats', content);
