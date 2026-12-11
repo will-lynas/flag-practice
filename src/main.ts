@@ -1,3 +1,4 @@
+import { State } from 'ts-fsrs';
 import { loadProgress, saveProgress, getDue, nextDue, addFive, getPracticeQueues, recordAttempt, isRecord } from './engine.ts';
 import { countries, countriesIn, regions, resolveCountry, searchCountries } from './countries.ts';
 import { renderStats } from './stats.ts';
@@ -20,6 +21,7 @@ type Screen = { kind: 'idle' | 'stats' | 'error' }
 let state: Progress | undefined;
 let practiceRestored = false;
 let screen: Screen | undefined;
+let pausedReview: { region: Region; code: string } | undefined;
 let wakeTimer: number | undefined;
 let region: Region = 'world';
 let inScope = new Set(byCode.keys());
@@ -427,7 +429,14 @@ function showNext(focus = true) {
   const state = progress();
   const { due, retries } = getPracticeQueues(state, now, inScope);
   const reviews = due.filter(code => state.cards[code]?.last_review);
-  const code = reviews[0] ?? due[0] ?? retries[0];
+  const resume = pausedReview?.region === region ? pausedReview.code : undefined;
+  pausedReview = undefined;
+  // Sample only the normal reviews ahead of the next due learning/relearning step.
+  const step = reviews.findIndex(code => state.cards[code]?.state !== State.Review);
+  const poolSize = step === -1 ? reviews.length : step;
+  const review = resume && reviews.includes(resume) ? resume
+    : reviews[poolSize > 1 ? Math.floor(Math.random() * poolSize) : 0];
+  const code = review ?? due[0] ?? retries[0];
   if (code !== undefined) {
     // The queues were filtered to the selected region of this catalogue.
     const country = byCode.get(code);
@@ -448,6 +457,10 @@ function renderView(focus: boolean) {
   document.title = path === '/stats' ? 'Stats | Flag Practice' : 'Flag Practice';
   if (!state) return init(focus);
   if (path === '/stats') {
+    if (screen?.kind === 'recall') {
+      const { code } = screen.question.country;
+      if (state.cards[code]?.state === State.Review) pausedReview = { region, code };
+    }
     const { content, renderCalendar } = renderStats(state, region);
     const heading = mount({ kind: 'stats' }, 'Stats', content);
     renderCalendar();
@@ -470,6 +483,7 @@ function renderView(focus: boolean) {
 }
 
 function init(focus = true) {
+  pausedReview = undefined;
   try {
     selectRegion(localStorage.getItem(regionKey));
     state = undefined;

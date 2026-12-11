@@ -321,8 +321,84 @@ test('recall image failure and retry never request the original flag, even witho
   assert.equal(await button(page, 'Submit').isEnabled(), true);
 });
 
+test('samples across the eligible due reviews and keeps the selected flag until answered', async t => {
+  const page = await open(t);
+  const older = new Date('2026-05-01T12:00:00Z');
+  const oldest = new Date('2026-04-30T12:00:00Z');
+  const future = new Date('2026-05-10T12:00:00Z');
+  const review = await dueFixture(page, { GB: oldest });
+  const fixture = {
+    version: 1,
+    cards: {
+      GB: { ...review, due: oldest },
+      FR: { ...review, due: older },
+      IT: { ...review, due: retryClock },
+      ES: createEmptyCard(oldest),
+      DE: { ...review, due: oldest },
+      NL: { ...review, due: future },
+      JP: { ...review, due: oldest },
+    },
+    retryQueue: ['DE'],
+  };
+  const bytes = JSON.stringify(fixture);
+  await page.evaluate(([key, bytes]) => localStorage.setItem(key, bytes), [progressKey, bytes]);
+  await page.addInitScript(() => { Math.random = () => Number(location.hash.slice(1)); });
+
+  // On fresh loads the same saved pool yields the first, middle and last eligible cards.
+  for (const [draw, code] of [[0, 'gb'], [0.34, 'fr'], [0.999, 'it']] as const) {
+    await page.evaluate(draw => { location.hash = String(draw); }, draw);
+    await page.reload();
+    await recall(page, code);
+    assert.equal(await page.locator('.stage').textContent(), 'Review · 3 due');
+    assert.equal(await stored(page), bytes);
+  }
+
+  const input = page.getByRole('combobox', { name: 'Country' });
+  await page.evaluate(() => { Math.random = () => 0; window.dispatchEvent(new Event('focus')); });
+  await input.fill('Ita');
+  await flag(page, 'it', 'Flag to identify');
+  await page.getByRole('link', { name: 'Stats', exact: true }).click();
+  await heading(page, 'Stats');
+  await page.getByRole('link', { name: 'Practice', exact: true }).click();
+  await recall(page, 'it');
+  assert.equal(await stored(page), bytes);
+  await input.fill('Italy');
+  await input.press('Enter');
+  await heading(page, 'Correct: Italy');
+  await button(page, 'Next').click();
+  await recall(page, 'gb');
+  const saved = parseSavedProgress(await stored(page));
+  assert.deepEqual(saved.reviewCountries, { 0: 'IT' });
+  assert.deepEqual(saved.retryQueue, ['DE']);
+});
+
+test('normal review draws do not leap over due FSRS learning and relearning steps', async t => {
+  const page = await open(t);
+  const oldest = new Date('2026-04-30T12:00:00Z');
+  const review = await dueFixture(page, { GB: oldest });
+  const learned = new Date('2026-05-01T11:00:00Z');
+  const learning = scheduler.next(createEmptyCard(learned), learned, Rating.Good).card;
+  const relearning = scheduler.next(review, learned, Rating.Again).card;
+  assert.equal(learning.state, State.Learning);
+  assert.equal(relearning.state, State.Relearning);
+  const cards = { GB: { ...review, due: oldest }, FR: { ...review, due: retryClock }, IT: learning, ES: relearning };
+  await page.evaluate(({ key, cards }) => localStorage.setItem(key, JSON.stringify({ version: 1, cards })), { key: progressKey, cards });
+  await page.addInitScript(() => { Math.random = () => 0.999; });
+  await page.reload();
+  for (const [code, name] of [['gb', 'United Kingdom'], ['it', 'Italy'], ['es', 'Spain'], ['fr', 'France']]) {
+    const input = await recall(page, code);
+    await input.fill(name);
+    await input.press('Enter');
+    await heading(page, `Correct: ${name}`);
+    await button(page, 'Next').click();
+  }
+  await heading(page, 'No reviews due');
+  assert.deepEqual(parseSavedProgress(await stored(page)).reviewCountries, { 0: 'GB', 1: 'IT', 2: 'ES', 3: 'FR' });
+});
+
 test('due reviews retry after the remaining due flags without leaking across regions or pulling future flags', async t => {
   const page = await open(t);
+  await page.addInitScript(() => { Math.random = () => 0; });
   const futureDue = new Date('2026-05-10T12:00:00Z');
   const review = await dueFixture(page, { GB: retryClock, FR: retryClock, JP: retryClock, DE: futureDue });
   const picker = page.getByLabel('Region');
