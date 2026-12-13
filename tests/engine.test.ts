@@ -41,28 +41,42 @@ test('adds up to five unseen flags in the given order and makes them due immedia
   });
 });
 
-test('grades with FSRS Again and Good, and orders the queue by due time', () => {
+test('new Good is due in two days; Again waits ten minutes before the next grade', () => {
   withStorage(() => {
     const start = addFive(readProgress(), ['JP', 'BR'], now);
     const good = grade(start, 'JP', true, now);
     const reviewed = grade(good, 'BR', false, now);
-    const scheduler = fsrs({ enable_fuzz: false });
-    const expectedGood = scheduler.next(createEmptyCard(now), now, Rating.Good).card;
-    const expectedAgain = scheduler.next(createEmptyCard(now), now, Rating.Again).card;
-    assert.deepEqual(reviewed.cards.JP, expectedGood);
-    assert.deepEqual(reviewed.cards.BR, expectedAgain);
+    assert.equal(card(reviewed, 'JP').due.toISOString(), '2026-01-03T12:00:00.000Z');
+    assert.equal(card(reviewed, 'JP').state, State.Review);
+    assert.equal(card(reviewed, 'BR').due.toISOString(), '2026-01-01T12:10:00.000Z');
+    assert.equal(card(reviewed, 'BR').state, State.Learning);
+    const goodDue = card(reviewed, 'JP').due;
+    const againDue = card(reviewed, 'BR').due;
     assert.deepEqual(getDue(start, now), ['JP', 'BR']);
     assert.deepEqual(getDue(good, now), ['BR']);
     assert.deepEqual(getDue(reviewed, now), []);
-    assert.ok(now < expectedAgain.due && expectedAgain.due < expectedGood.due);
-    assert.deepEqual(nextDue(reviewed), expectedAgain.due);
-    assert.deepEqual(getDue(reviewed, expectedAgain.due), ['BR']);
-    assert.deepEqual(getDue(reviewed, expectedGood.due), ['BR', 'JP']);
+    assert.deepEqual(nextDue(reviewed), againDue);
+    assert.deepEqual(getDue(reviewed, new Date('2026-01-01T12:09:59.999Z')), []);
+    assert.deepEqual(getDue(reviewed, againDue), ['BR']);
+    assert.deepEqual(getDue(reviewed, new Date('2026-01-03T11:59:59.999Z')), ['BR']);
+    assert.deepEqual(getDue(reviewed, goodDue), ['BR', 'JP']);
 
-    const graduated = grade(reviewed, 'JP', true, expectedGood.due);
-    assert.deepEqual(graduated.cards.JP, scheduler.next(expectedGood, expectedGood.due, Rating.Good).card);
-    assert.equal(graduated.cards.JP.state, State.Review);
-    assert.ok(graduated.cards.JP.due > expectedGood.due);
+    const graduated = grade(reviewed, 'BR', true, againDue);
+    assert.equal(card(graduated, 'BR').state, State.Review);
+    assert.equal(card(graduated, 'BR').due.toISOString(), '2026-01-02T12:10:00.000Z');
+    const repeated = grade(reviewed, 'BR', false, againDue);
+    assert.equal(card(repeated, 'BR').due.toISOString(), '2026-01-01T12:20:00.000Z');
+    assert.equal(card(repeated, 'BR').state, State.Learning);
+    assert.deepEqual(repeated.reviewCountries, { 0: 'JP', 1: 'BR', 2: 'BR' });
+    assert.equal(card(repeated, 'BR').reps, 2);
+
+    const mature = grade(reviewed, 'JP', true, goodDue);
+    const defaults = fsrs({ enable_fuzz: false });
+    assert.deepEqual(mature.cards.JP, defaults.next(card(reviewed, 'JP'), goodDue, Rating.Good).card);
+    assert.equal(card(mature, 'JP').due.toISOString(), '2026-01-14T12:00:00.000Z');
+    const lapse = grade(reviewed, 'JP', false, goodDue);
+    assert.equal(card(lapse, 'JP').state, State.Relearning);
+    assert.equal(card(lapse, 'JP').due.toISOString(), '2026-01-03T12:10:00.000Z');
     assert.strictEqual(grade(graduated, 'CA', false, now), graduated);
   });
 });
@@ -107,6 +121,45 @@ test('round-trips v1 progress, retry order and extra fields without changing sto
     assert.equal(entries.get(key), raw);
     assert.equal(saveProgress(loaded), true);
     assert.equal(entries.get(key), raw);
+  });
+});
+
+test('preserves a saved step-1 learning card until scheduled grading and keeps its history', () => {
+  withStorage(entries => {
+    const key = 'flag-trainer:progress:v1';
+    const legacy = fsrs({ enable_fuzz: false }).next(createEmptyCard(now), now, Rating.Good).card;
+    assert.equal(legacy.state, State.Learning);
+    assert.equal(legacy.learning_steps, 1);
+    assert.equal(legacy.due.toISOString(), '2026-01-01T12:10:00.000Z');
+    const raw = JSON.stringify({ version: 1, cards: { JP: legacy, BR: legacy },
+      reviewLog: [now.toISOString(), now.toISOString()], reviewCountries: { 0: 'JP', 1: 'BR' }, retryQueue: ['JP'] });
+    entries.set(key, raw);
+
+    const loaded = readProgress();
+    assert.deepEqual(nextDue(loaded), legacy.due);
+    assert.deepEqual(getDue(loaded, new Date(+legacy.due - 1)), []);
+    assert.equal(entries.get(key), raw);
+    assert.deepEqual(loaded.cards.JP, legacy);
+    assert.deepEqual(getDue(loaded, legacy.due), ['JP', 'BR']);
+
+    const missed = grade(loaded, 'JP', false, legacy.due);
+    assert.equal(card(missed, 'JP').due.toISOString(), '2026-01-01T12:20:00.000Z');
+    assert.equal(card(missed, 'JP').state, State.Learning);
+    assert.equal(card(missed, 'JP').learning_steps, 0);
+    assert.equal(card(missed, 'JP').reps, legacy.reps + 1);
+    assert.equal(card(missed, 'JP').lapses, legacy.lapses);
+    assert.deepEqual(missed.retryQueue, ['JP']);
+    assert.deepEqual(missed.cards.BR, legacy);
+    assert.deepEqual(loaded.cards.JP, legacy); // The prior card was not mutated.
+
+    const corrected = grade(missed, 'BR', true, legacy.due);
+    assert.equal(card(corrected, 'BR').due.toISOString(), '2026-01-03T12:10:00.000Z');
+    assert.equal(card(corrected, 'BR').state, State.Review);
+    assert.equal(card(corrected, 'BR').reps, legacy.reps + 1);
+    assert.equal(saveProgress(corrected), true);
+    assert.deepEqual(readProgress(), corrected);
+    assert.deepEqual(corrected.reviewLog, [now, now, legacy.due, legacy.due].map(at => at.toISOString()));
+    assert.deepEqual(corrected.reviewCountries, { 0: 'JP', 1: 'BR', 2: 'JP', 3: 'BR' });
   });
 });
 

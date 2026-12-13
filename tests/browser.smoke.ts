@@ -184,48 +184,51 @@ test('guesses the first five without revealing answers, resumes on reload, and k
   await input.press('Enter');
   await heading(page, 'Correct: France');
   await page.keyboard.press('Enter');
-  assert.equal(await page.locator('#trainer').getAttribute('data-screen'), 'recall',
-    'missed flags must come back without advancing the clock');
-  assert.equal(await button(page, 'Learn 5 more').count(), 0);
-  await recall(page, 'gb');
+  assert.equal(await page.locator('#trainer').getAttribute('data-screen'), 'idle',
+    'neither misses nor skips should be presented early');
+  await button(page, 'Learn 5 more').waitFor();
+  const finished = await stored(page);
+  const { cards, reviewLog, reviewCountries, retryQueue } = parseSavedProgress(finished);
+  assert.deepEqual(Object.keys(cards), firstFive);
+  assert.deepEqual(reviewLog, Array(5).fill(now.toISOString()));
+  assert.deepEqual(reviewCountries, { 0: 'US', 1: 'GB', 2: 'CA', 3: 'JP', 4: 'FR' });
+  assert.equal(retryQueue, undefined);
+  assert.deepEqual(cards.GB, afterSkip.cards.GB);
+  assert.deepEqual(cards.JP, afterSkip.cards.JP);
+  for (const code of ['US', 'CA', 'FR']) assert.equal(cards[code].due, '2026-05-05T12:00:00.000Z');
+  assert.equal(cards.GB.due, '2026-05-03T12:10:00.000Z');
+  assert.equal(cards.JP.due, cards.GB.due);
+  assert.equal(await page.locator('time').getAttribute('datetime'), cards.GB.due);
+
+  await page.clock.setFixedTime(new Date('2026-05-03T12:09:59.999Z'));
   await page.reload();
-  input = await recall(page, 'gb');
+  await heading(page, 'No reviews due');
+  assert.equal(await stored(page), finished);
+
+  const due = new Date(cards.GB.due);
+  await page.clock.setFixedTime(due);
+  await page.addInitScript(() => { Math.random = () => 0; });
+  await page.reload();
+  await recall(page, 'gb');
+  assert.equal(await page.locator('.stage').textContent(), 'Review · 2 due');
+  assert.equal(await button(page, 'Learn 5 more').count(), 0);
   await button(page, 'Don’t know').click();
   await heading(page, 'Skipped: United Kingdom');
-  await page.keyboard.press('Enter');
+  await button(page, 'Next').click();
   input = await recall(page, 'jp');
   await input.fill('Japan');
   await input.press('Enter');
   await heading(page, 'Correct: Japan');
-  await page.keyboard.press('Enter');
-  input = await recall(page, 'gb');
-  await input.fill('United Kingdom');
-  await input.press('Enter');
-  await heading(page, 'Correct: United Kingdom');
-  await page.keyboard.press('Enter');
+  await button(page, 'Next').click();
   await heading(page, 'No reviews due');
-  await button(page, 'Learn 5 more').waitFor();
-  const finished = await stored(page);
-  const { cards, reviewLog, reviewCountries } = parseSavedProgress(finished);
-  assert.deepEqual(Object.keys(cards), firstFive);
-  assert.deepEqual(reviewLog, Array(8).fill(now.toISOString()));
-  assert.ok(reviewCountries);
-  assert.deepEqual(Object.values(reviewCountries), [...firstFive, 'GB', 'JP', 'GB']);
-  assert.deepEqual(cards.GB, afterSkip.cards.GB);
-  assert.deepEqual(cards.JP, afterSkip.cards.JP);
-  assert.ok(Date.parse(cards.GB.due) < Date.parse(cards.US.due));
-  assert.equal(await page.getByRole('link', { name: 'Stats', exact: true }).count(), 1);
-  await page.reload();
-  await heading(page, 'No reviews due');
-  assert.equal(await stored(page), finished);
-  await button(page, 'Learn 5 more').click();
-  await recall(page, 'de');
-  assert.equal(await page.locator('.stage').textContent(), 'New · 5 remaining');
-  await page.clock.setFixedTime(new Date(cards.GB.due));
-  await page.addInitScript(() => { Math.random = () => 0; });
-  await page.reload();
-  await recall(page, 'gb');
-  assert.equal(await button(page, 'Learn 5 more').count(), 0);
+  const afterReviews = parseSavedProgress(await stored(page));
+  assert.equal(afterReviews.cards.GB.due, '2026-05-03T12:20:00.000Z');
+  assert.equal(afterReviews.cards.JP.due, '2026-05-04T12:10:00.000Z');
+  assert.equal(afterReviews.cards.GB.reps, 2);
+  assert.equal(afterReviews.cards.JP.reps, 2);
+  assert.deepEqual(afterReviews.reviewLog, [...Array(5).fill(now.toISOString()), ...Array(2).fill(due.toISOString())]);
+  assert.deepEqual(afterReviews.reviewCountries, { ...reviewCountries, 5: 'GB', 6: 'JP' });
+  assert.equal(afterReviews.retryQueue, undefined);
 });
 
 test('finishing a batch focuses Learn 5 more and Enter starts the next batch', async t => {
@@ -252,11 +255,11 @@ test('finishing a batch focuses Learn 5 more and Enter starts the next batch', a
   assert.equal(Object.keys(parseSavedProgress(await stored(page)).cards).length, 10);
 });
 
-const retryClock = new Date('2026-05-03T12:00:00Z');
+const reviewClock = new Date('2026-05-03T12:00:00Z');
 const scheduler = fsrs({ enable_fuzz: false });
 
 async function dueFixture(page: Page, cards: Record<string, Date>, region = 'europe') {
-  await page.clock.setFixedTime(retryClock);
+  await page.clock.setFixedTime(reviewClock);
   const learned = new Date('2026-04-01T12:00:00Z');
   const initial = scheduler.next(createEmptyCard(learned), learned, Rating.Good).card;
   const review = scheduler.next(initial, initial.due, Rating.Good).card;
@@ -279,7 +282,7 @@ for (const [code, name, outcome] of [
 ]) {
   test(`${name} shows the obscured flag on recall and the original on reveal`, async t => {
     const page = await open(t);
-    await dueFixture(page, { [code]: retryClock }, 'world');
+    await dueFixture(page, { [code]: reviewClock }, 'world');
     await heading(page, 'Which country uses this flag?');
     await flag(page, code.toLowerCase(), 'Flag to identify', 'recall-flags');
     const image = page.locator('.flag');
@@ -310,7 +313,7 @@ test('recall image failure and retry never request the original flag, even witho
     requests.push(path);
     return blocked ? route.abort() : route.continue();
   });
-  await dueFixture(page, { SV: retryClock }, 'world');
+  await dueFixture(page, { SV: reviewClock }, 'world');
   await page.getByText('Flag image unavailable.').waitFor({ state: 'attached' });
   await page.waitForFunction(() => !document.querySelector<HTMLElement>('.image-error')?.hidden);
   assert.equal(await button(page, 'Submit').isDisabled(), true);
@@ -345,17 +348,17 @@ test('samples across the eligible due reviews and keeps the selected flag until 
     cards: {
       GB: { ...review, due: oldest },
       FR: { ...review, due: older },
-      IT: { ...review, due: retryClock },
+      IT: { ...review, due: reviewClock },
       ES: createEmptyCard(oldest),
       DE: { ...review, due: oldest },
       NL: { ...review, due: future },
       JP: { ...review, due: oldest },
     },
-    retryQueue: ['DE'],
+    retryQueue: ['DE', 'NL'],
   };
   const bytes = JSON.stringify(fixture);
   await page.evaluate(([key, bytes]) => localStorage.setItem(key, bytes), [progressKey, bytes]);
-  await expectReviewDraws(page, [[0, 'gb'], [0.34, 'fr'], [0.999, 'it']], 3);
+  await expectReviewDraws(page, [[0, 'gb'], [0.26, 'de'], [0.51, 'fr'], [0.999, 'it']], 4);
 
   const input = page.getByRole('combobox', { name: 'Country' });
   await page.evaluate(() => { Math.random = () => 0; window.dispatchEvent(new Event('focus')); });
@@ -373,12 +376,12 @@ test('samples across the eligible due reviews and keeps the selected flag until 
   await recall(page, 'gb');
   const saved = parseSavedProgress(await stored(page));
   assert.deepEqual(saved.reviewCountries, { 0: 'IT' });
-  assert.deepEqual(saved.retryQueue, ['DE']);
+  assert.deepEqual(saved.retryQueue, ['DE', 'NL']);
 });
 
-test('equally due learning flags from a first batch can each be drawn for review', async t => {
+test('equally due legacy learning flags from a first batch can each be drawn for review', async t => {
   const page = await open(t);
-  const learning = scheduler.next(createEmptyCard(retryClock), retryClock, Rating.Good).card;
+  const learning = scheduler.next(createEmptyCard(reviewClock), reviewClock, Rating.Good).card;
   assert.equal(learning.state, State.Learning);
   await page.clock.setFixedTime(learning.due);
   const cards = { JP: learning, CA: learning, FR: learning };
@@ -421,21 +424,22 @@ test('mixed-state review draws include due steps but exclude future steps', asyn
   assert.deepEqual(saved.cards.NL, before.cards.NL);
 });
 
-test('due reviews retry after the remaining due flags without leaking across regions or pulling future flags', async t => {
+test('a lapsed review waits ten minutes without leaking across regions or pulling future flags', async t => {
   const page = await open(t);
   await page.addInitScript(() => { Math.random = () => 0; });
   const futureDue = new Date('2026-05-10T12:00:00Z');
-  const review = await dueFixture(page, { GB: retryClock, FR: retryClock, JP: retryClock, DE: futureDue });
+  const review = await dueFixture(page, { GB: reviewClock, FR: reviewClock, JP: reviewClock, DE: futureDue });
   const picker = page.getByLabel('Region');
   await recall(page, 'gb');
   await button(page, 'Don’t know').click();
   await heading(page, 'Skipped: United Kingdom');
   const missed = parseSavedProgress(await stored(page));
-  const lapse = scheduler.next({ ...review, due: retryClock }, retryClock, Rating.Again).card;
+  const lapse = scheduler.next({ ...review, due: reviewClock }, reviewClock, Rating.Again).card;
   assert.equal(lapse.state, State.Relearning);
   assert.equal(lapse.lapses, review.lapses + 1);
+  assert.equal(lapse.due.toISOString(), '2026-05-03T12:10:00.000Z');
   assert.deepEqual(missed.cards.GB, JSON.parse(JSON.stringify(lapse)));
-  assert.deepEqual(missed.reviewLog, [retryClock.toISOString()]);
+  assert.deepEqual(missed.reviewLog, [reviewClock.toISOString()]);
 
   await picker.selectOption('asia');
   await flag(page, 'jp', 'Flag to identify');
@@ -447,61 +451,63 @@ test('due reviews retry after the remaining due flags without leaking across reg
   await input.press('Enter');
   await heading(page, 'Correct: France');
   await button(page, 'Next').click();
-  assert.equal(await page.locator('#trainer').getAttribute('data-screen'), 'recall');
-  assert.equal(await button(page, 'Learn 5 more').count(), 0);
-  input = await recall(page, 'gb');
+  assert.equal(await page.locator('#trainer').getAttribute('data-screen'), 'idle');
+  assert.equal(await page.locator('time').getAttribute('datetime'), lapse.due.toISOString());
 
-  const beforeRetry = new Date(lapse.due.getTime() - 1);
-  await page.clock.setFixedTime(beforeRetry);
+  await page.clock.setFixedTime(lapse.due);
+  await page.reload();
+  input = await recall(page, 'gb');
+  assert.equal(await page.locator('.stage').textContent(), 'Review · 1 due');
   await input.fill('United Kingdom');
   await input.press('Enter');
   await heading(page, 'Correct: United Kingdom');
   await button(page, 'Next').click();
   await heading(page, 'No reviews due');
   const finished = parseSavedProgress(await stored(page));
-  assert.deepEqual(finished.cards.GB, missed.cards.GB);
+  const expected = scheduler.next(lapse, lapse.due, Rating.Good).card;
+  assert.deepEqual(finished.cards.GB, JSON.parse(JSON.stringify(expected)));
   assert.deepEqual(finished.cards.DE, missed.cards.DE);
   assert.deepEqual(finished.cards.JP, missed.cards.JP);
-  assert.deepEqual(finished.reviewLog, [retryClock, retryClock, beforeRetry].map(at => at.toISOString()));
+  assert.deepEqual(finished.reviewLog, [reviewClock, reviewClock, lapse.due].map(at => at.toISOString()));
+  assert.equal(finished.retryQueue, undefined);
   assert.ok(finished.reviewCountries);
   assert.deepEqual(Object.values(finished.reviewCountries), ['GB', 'FR', 'GB']);
 });
 
-test('a singleton retry is immediate and an already-due retry is graded just once', async t => {
+test('a legacy queued learning card keeps its due time and is graded once when due', async t => {
   const page = await open(t);
-  await dueFixture(page, { GB: retryClock });
-  let input = await recall(page, 'gb');
-  await input.fill('France');
-  await input.press('Enter');
-  await heading(page, 'Not quite: United Kingdom');
-  const missed = parseSavedProgress(await stored(page)).cards.GB;
-  await button(page, 'Next').click();
-  assert.equal(await page.locator('#trainer').getAttribute('data-screen'), 'recall');
-  await recall(page, 'gb');
-  await button(page, 'Don’t know').click();
-  await heading(page, 'Skipped: United Kingdom');
-  await page.reload(); // Persisted even before pressing Next on the miss.
-  await recall(page, 'gb');
-  assert.deepEqual(parseSavedProgress(await stored(page)).cards.GB, missed);
+  const learning = scheduler.next(createEmptyCard(reviewClock), reviewClock, Rating.Good).card;
+  assert.equal(learning.learning_steps, 1);
+  const bytes = JSON.stringify({ version: 1, cards: { GB: learning }, retryQueue: ['GB'],
+    reviewLog: [reviewClock.toISOString()], reviewCountries: { 0: 'GB' } });
+  await page.evaluate(([key, bytes]) => localStorage.setItem(key, bytes), [progressKey, bytes]);
+  await page.clock.setFixedTime(new Date(+learning.due - 1));
+  await page.reload();
+  assert.equal(await page.locator('#trainer').getAttribute('data-screen'), 'idle');
+  assert.equal(await page.locator('time').getAttribute('datetime'), learning.due.toISOString());
+  assert.equal(await stored(page), bytes);
 
-  const due = new Date(missed.due);
+  const due = learning.due;
   await page.clock.setFixedTime(due);
   await page.reload();
-  input = await recall(page, 'gb');
-  assert.equal(await page.locator('.stage').textContent(), 'Retry · 1 remaining');
-  await input.fill('United Kingdom');
-  await input.press('Enter');
-  await heading(page, 'Correct: United Kingdom');
-  await button(page, 'Next').click();
+  await recall(page, 'gb');
+  assert.equal(await page.locator('.stage').textContent(), 'Review · 1 due');
+  assert.equal(await stored(page), bytes);
+  await button(page, 'Don’t know').click();
+  await heading(page, 'Skipped: United Kingdom');
+  const finishedBytes = await stored(page);
+  await page.reload(); // The grade is durable even before pressing Next.
   await heading(page, 'No reviews due');
-  const finished = parseSavedProgress(await stored(page));
-  const expected = scheduler.next({ ...missed, due, last_review: retryClock }, due, Rating.Good).card;
-  assert.deepEqual(finished.cards.GB, JSON.parse(JSON.stringify(expected)));
-  assert.equal(finished.cards.GB.reps, missed.reps + 1);
-  assert.equal(finished.cards.GB.lapses, missed.lapses);
-  assert.deepEqual(finished.reviewLog, [retryClock, retryClock, due].map(at => at.toISOString()));
-  assert.ok(finished.reviewCountries);
-  assert.deepEqual(Object.values(finished.reviewCountries), ['GB', 'GB', 'GB']);
+  assert.equal(await stored(page), finishedBytes);
+  const finished = parseSavedProgress(finishedBytes);
+  assert.equal(finished.cards.GB.due, '2026-05-03T12:20:00.000Z');
+  assert.equal(finished.cards.GB.state, State.Learning);
+  assert.equal(finished.cards.GB.learning_steps, 0);
+  assert.equal(finished.cards.GB.reps, learning.reps + 1);
+  assert.equal(finished.cards.GB.lapses, learning.lapses);
+  assert.deepEqual(finished.reviewLog, [reviewClock, due].map(at => at.toISOString()));
+  assert.deepEqual(finished.reviewCountries, { 0: 'GB', 1: 'GB' });
+  assert.deepEqual(finished.retryQueue, ['GB']);
 });
 
 test('highlights the default Enter target and moves it with arrow navigation', async t => {
@@ -614,7 +620,7 @@ test('a lone typo suggestion is not graded by bare Enter, even after reopening',
 
 test('Enter selects the highlighted first of multiple typo suggestions', async t => {
   const page = await open(t);
-  await dueFixture(page, { AT: retryClock });
+  await dueFixture(page, { AT: reviewClock });
   const input = await recall(page, 'at');
   const list = page.getByRole('listbox', { name: 'Country suggestions' });
   const options = list.getByRole('option');
@@ -631,7 +637,7 @@ test('Enter selects the highlighted first of multiple typo suggestions', async t
 
 test('dismissing multiple typo suggestions prevents grading and arrows can override the default', async t => {
   const page = await open(t);
-  await dueFixture(page, { AT: retryClock });
+  await dueFixture(page, { AT: reviewClock });
   const input = await recall(page, 'at');
   const list = page.getByRole('listbox', { name: 'Country suggestions' });
   const active = list.getByRole('option', { selected: true });
@@ -713,7 +719,7 @@ test('submits an exact normalized country code without needing a suggestion', as
   await heading(page, 'Correct: United States');
 });
 
-test('a failed miss write saves the grade, retry and history together exactly once', { skip: !!base }, async t => {
+test('a failed miss write saves the grade and history together exactly once', { skip: !!base }, async t => {
   const page = await open(t);
   await button(page, 'Learn 5 flags').click();
   const input = await recall(page, 'us');
@@ -750,7 +756,7 @@ test('a failed miss write saves the grade, retry and history together exactly on
   assert.equal(await page.evaluate(() => window.progressWrites), 1);
   const saved = parseSavedProgress(await stored(page));
   assert.equal(saved.cards.US.reps, 1);
-  assert.deepEqual(saved.retryQueue, ['US']);
+  assert.equal(saved.retryQueue, undefined);
   assert.equal(saved.reviewLog?.length, 1);
   await page.reload();
   await recall(page, 'gb');

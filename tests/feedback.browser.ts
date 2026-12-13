@@ -75,6 +75,7 @@ export function feedbackTests(test: typeof nodeTest, { open, heading, button, fl
     const height = 382;
     const page = await open(t, { colorScheme: 'dark', viewport: { width, height }, isMobile: true, hasTouch: true });
     await page.clock.setFixedTime(new Date('2026-05-03T12:00:00Z'));
+    await page.evaluate(() => { Math.random = () => 0; });
     const recent = recentAnswers(page);
     // At this height tap and focus can scroll, without moving the elements in the document.
     const box = (locator: Locator) => locator.evaluate(el => {
@@ -104,6 +105,7 @@ export function feedbackTests(test: typeof nodeTest, { open, heading, button, fl
       const next = button(page, 'Next');
       const revealed = await box(next);
       assert.deepEqual([revealed.x, revealed.y, revealed.height], [originalSubmit.x, originalSubmit.y, originalSubmit.height]);
+      if (code === 'fr') await page.clock.setFixedTime(new Date('2026-05-03T12:10:00Z'));
       await next.tap();
     }
     await recall(page, 'jp');

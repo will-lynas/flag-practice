@@ -1,4 +1,4 @@
-import { loadProgress, saveProgress, getDue, nextDue, addFive, getPracticeQueues, recordAttempt, isRecord } from './engine.ts';
+import { loadProgress, saveProgress, getDue, nextDue, addFive, grade, isRecord } from './engine.ts';
 import { countries, countriesIn, regions, resolveCountry, searchCountries } from './countries.ts';
 import { renderStats } from './stats.ts';
 import type { Progress } from './engine.ts';
@@ -255,7 +255,7 @@ function showFeedback(view: Extract<Screen, { kind: 'feedback' }>) {
 function record(question: Question, answer: string | null) {
   const correct = answer === question.country.code;
   const outcome = correct ? 'correct' : answer ? 'incorrect' : 'skipped';
-  const updated = recordAttempt(progress(), question.country.code, correct);
+  const updated = grade(progress(), question.country.code, correct);
   function save() {
     try { saveState(updated); }
     catch { return storageError(save); }
@@ -426,19 +426,18 @@ function showRecall(question: Question, focus: boolean) {
 function showNext(focus = true) {
   const now = new Date();
   const state = progress();
-  const { due, retries } = getPracticeQueues(state, now, inScope);
+  const due = getDue(state, now, inScope);
   const reviews = due.filter(code => state.cards[code]?.last_review);
   const resume = pausedReview?.region === region ? pausedReview.code : undefined;
   pausedReview = undefined;
   const review = resume && reviews.includes(resume) ? resume
     : reviews[reviews.length > 1 ? Math.floor(Math.random() * reviews.length) : 0];
-  const code = review ?? due[0] ?? retries[0];
+  const code = review ?? due[0];
   if (code !== undefined) {
-    // The queues were filtered to the selected region of this catalogue.
+    // Due cards were filtered to the selected region of this catalogue.
     const country = byCode.get(code);
     if (!country) throw new Error(`Unknown flag ${code}`);
-    const stage = reviews.length ? `Review · ${reviews.length} due`
-      : due.length ? `New · ${due.length} remaining` : `Retry · ${retries.length} remaining`;
+    const stage = reviews.length ? `Review · ${reviews.length} due` : `New · ${due.length} remaining`;
     return showRecall({ country, stage }, focus);
   }
   showIdle(focus, now);
