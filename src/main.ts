@@ -1,6 +1,8 @@
+import { State } from 'ts-fsrs';
 import { loadProgress, saveProgress, getDue, nextDue, addFive, grade, isRecord } from './engine.ts';
 import { countries, countriesIn, regions, resolveCountry, searchCountries } from './countries.ts';
 import { renderStats } from './stats.ts';
+import type { Card } from 'ts-fsrs';
 import type { Progress } from './engine.ts';
 import type { Country, Region } from './countries.ts';
 
@@ -11,7 +13,7 @@ const pendingKey = 'flag-trainer.ui.pending.v1';
 const regionKey = 'flag-trainer.ui.region';
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-type Question = { country: Country; stage: string };
+type Question = { country: Country; phase: 'new' | 'review'; count: number };
 type Outcome = 'correct' | 'incorrect' | 'skipped';
 type Screen = { kind: 'idle' | 'stats' | 'error' }
   | { kind: 'recall'; question: Question }
@@ -115,9 +117,18 @@ function button(label: string, action: () => void, className?: string) {
   return node;
 }
 
-function renderStage(stage: string) {
+function renderStage({ phase, count }: Question) {
   const row = element('div', '', 'stage-row');
-  row.append(element('p', stage, 'stage'));
+  const stage = phase === 'new' ? `New · ${count} remaining` : `Review · ${count} due`;
+  const status = element('div', '', 'stage-status');
+  status.append(element('p', stage, 'stage'));
+  if (phase === 'new') {
+    const giveUp = button('Give up for now', () => {
+      if (giveUp.isConnected) stopLearning();
+    }, 'secondary give-up');
+    status.append(giveUp);
+  }
+  row.append(status);
   if (!recentAnswers.length) return row;
 
   const list = element('ol', '', 'recent-answers');
@@ -140,11 +151,11 @@ function mount(view: Screen, title: string, ...content: Node[]) {
   window.clearTimeout(wakeTimer);
   screen = view;
   app.dataset.screen = view.kind;
-  const stage = 'question' in view ? view.question.stage : '';
+  const stage = 'question' in view ? [renderStage(view.question)] : [];
   const heading = element('h2', title);
   heading.id = 'screen-title';
   heading.tabIndex = -1;
-  app.replaceChildren(...(stage ? [renderStage(stage)] : []), heading, ...content);
+  app.replaceChildren(...stage, heading, ...content);
   return heading;
 }
 
@@ -423,6 +434,38 @@ function showRecall(question: Question, focus: boolean) {
   if (focus) input.focus();
 }
 
+function isUntouched(card: Card | undefined): card is Card {
+  return card?.state === State.New && !card.last_review && card.reps === 0;
+}
+
+function stopLearning() {
+  const visible = progress().cards;
+  const scope = inScope;
+  function save() {
+    try {
+      // Another tab may already have saved a grade since this prompt was shown.
+      const current = loadProgress({ strict: true });
+      const cards = { ...current.cards };
+      const removed = new Set<string>();
+      for (const code of scope) {
+        const shown = visible[code];
+        const saved = cards[code];
+        if (!isUntouched(shown) || !isUntouched(saved) || +shown.due !== +saved.due) continue;
+        delete cards[code];
+        removed.add(code);
+      }
+      // Any legacy batch has already been enrolled. Retire its recovery marker before
+      // pruning cards, so reload cannot re-enroll them after a successful save.
+      if (removed.size) {
+        if (readPending()?.codes.some(code => removed.has(code))) localStorage.removeItem(pendingKey);
+        saveState({ ...current, cards });
+      } else state = current;
+    } catch { return storageError(save); }
+    showNext();
+  }
+  save();
+}
+
 function showNext(focus = true) {
   const now = new Date();
   const state = progress();
@@ -437,8 +480,8 @@ function showNext(focus = true) {
     // Due cards were filtered to the selected region of this catalogue.
     const country = byCode.get(code);
     if (!country) throw new Error(`Unknown flag ${code}`);
-    const stage = reviews.length ? `Review · ${reviews.length} due` : `New · ${due.length} remaining`;
-    return showRecall({ country, stage }, focus);
+    return showRecall(review !== undefined ? { country, phase: 'review', count: reviews.length }
+      : { country, phase: 'new', count: due.length }, focus);
   }
   showIdle(focus, now);
 }

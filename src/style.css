@@ -73,7 +73,15 @@ h2 {
   align-items: center;
   justify-content: space-between;
   gap: .5rem;
-  margin-block: .25rem .5rem;
+  /* Keep the same flag position whether the new-round action is present or not. */
+  min-block-size: 1.5rem;
+  margin-block-end: .5rem;
+}
+.stage-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 .375rem;
 }
 .stage {
   color: var(--muted);
@@ -135,6 +143,23 @@ button {
 button:hover { background: var(--accent-hover); }
 button.secondary { border-color: transparent; background: transparent; color: var(--accent); }
 button.secondary:hover { background: var(--tray); }
+button.give-up {
+  min-block-size: 1.5rem;
+  padding: .125rem .375rem;
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+@media (max-width: 360px) {
+  .stage-row:has(.give-up) { gap: .25rem; }
+  .stage-status { column-gap: .25rem; }
+  .stage-status:has(.give-up) .stage { font-size: .8125rem; }
+  button.give-up { padding-inline: .25rem; font-size: .75rem; }
+  .stage-row:has(.give-up) .recent-answers { gap: .1875rem; }
+  .stage-row:has(.give-up) .recent-answer { inline-size: 6px; block-size: 6px; }
+}
 button:disabled { opacity: .55; cursor: default; }
 .answer-action { min-inline-size: 5.5rem; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

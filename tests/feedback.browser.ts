@@ -67,6 +67,8 @@ export function feedbackTests(test: typeof nodeTest, { open, heading, button, fl
     assert.ok(dot.width > 0 && dot.width <= 8);
     assert.equal(dot.outline, 'none');
     await page.keyboard.press('Shift+Tab');
+    assert.equal(await button(page, 'Give up for now').evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('Shift+Tab');
     assert.equal(await page.getByLabel('Region').evaluate(el => el === document.activeElement), true);
   });
 
@@ -104,7 +106,7 @@ export function feedbackTests(test: typeof nodeTest, { open, heading, button, fl
       await heading(page, result);
       const next = button(page, 'Next');
       const revealed = await box(next);
-      assert.deepEqual([revealed.x, revealed.y, revealed.height], [originalSubmit.x, originalSubmit.y, originalSubmit.height]);
+      assert.deepEqual([revealed.x, revealed.y, revealed.height], [originalSubmit.x, originalSubmit.y, originalSubmit.height], result);
       if (code === 'fr') await page.clock.setFixedTime(new Date('2026-05-03T12:10:00Z'));
       await next.tap();
     }
@@ -201,7 +203,7 @@ export function feedbackTests(test: typeof nodeTest, { open, heading, button, fl
           assert.equal(result.scheme, colorScheme);
           colours.push(result.background);
         }
-        for (const text of ['.result', '.outcome', '.stage', '.site-nav a', '.region-picker']) {
+        for (const text of ['.result', '.outcome', '.stage', '.give-up', '.site-nav a', '.region-picker']) {
           const color = await page.locator(text).first().evaluate(el => getComputedStyle(el).color);
           assert.ok(contrast(color, result.background) >= 4.5, `${label} ${text} must be readable`);
         }

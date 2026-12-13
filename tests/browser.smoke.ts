@@ -231,6 +231,65 @@ test('guesses the first five without revealing answers, resumes on reload, and k
   assert.equal(afterReviews.retryQueue, undefined);
 });
 
+test('giving up from new feedback keeps grades and returns untouched flags to Learn more after reload', async t => {
+  const page = await open(t);
+  await page.clock.setFixedTime(new Date('2026-05-03T12:00:00Z'));
+  const giveUp = button(page, 'Give up for now');
+  assert.equal(await giveUp.count(), 0);
+  await button(page, 'Learn 5 flags').click();
+  let input = await recall(page, 'us');
+  await giveUp.waitFor();
+  await input.fill('United States');
+  await input.press('Enter');
+  await heading(page, 'Correct: United States');
+  await button(page, 'Next').click();
+  input = await recall(page, 'gb');
+  await input.fill('Canada');
+  await input.press('Enter');
+  await heading(page, 'Not quite: United Kingdom');
+  const before = parseSavedProgress(await stored(page));
+  assert.deepEqual(Object.keys(before.cards), firstFive);
+  assert.equal(before.reviewLog?.length, 2);
+
+  await giveUp.click();
+  await heading(page, 'No reviews due');
+  await button(page, 'Learn 5 more').waitFor();
+  assert.equal(await giveUp.count(), 0);
+  const after = await stored(page);
+  assert.deepEqual(parseSavedProgress(after), { ...before, cards: { US: before.cards.US, GB: before.cards.GB } });
+
+  await page.reload();
+  await button(page, 'Learn 5 more').click();
+  await recall(page, 'ca');
+  const learnedMore = parseSavedProgress(await stored(page));
+  assert.deepEqual(Object.keys(learnedMore.cards).slice(0, firstFive.length), firstFive);
+  assert.deepEqual(learnedMore.reviewLog, before.reviewLog);
+  assert.deepEqual(learnedMore.cards.US, before.cards.US);
+  assert.deepEqual(learnedMore.cards.GB, before.cards.GB);
+});
+
+test('giving up preserves a grade already saved by another open tab', async t => {
+  const page = await open(t);
+  const now = new Date('2026-05-03T12:00:00Z');
+  await page.clock.setFixedTime(now);
+  await button(page, 'Learn 5 flags').click();
+  await recall(page, 'us');
+
+  const other = await page.context().newPage();
+  await other.clock.setFixedTime(now);
+  await other.goto(page.url());
+  const input = await recall(other, 'us');
+  await input.fill('United States');
+  await input.press('Enter');
+  await heading(other, 'Correct: United States');
+  const reviewed = parseSavedProgress(await stored(other));
+  assert.equal(reviewed.cards.US.reps, 1);
+
+  await button(page, 'Give up for now').click();
+  await button(page, 'Learn 5 more').waitFor();
+  assert.deepEqual(parseSavedProgress(await stored(page)), { ...reviewed, cards: { US: reviewed.cards.US } });
+});
+
 test('finishing a batch focuses Learn 5 more and Enter starts the next batch', async t => {
   const page = await open(t);
   await page.clock.setFixedTime(new Date('2026-05-03T12:00:00Z'));
@@ -805,6 +864,70 @@ test('an in-flight teaching batch resumes as guesses after due reviews, preservi
   assert.equal(await page.locator('.stage').textContent(), 'New · 5 remaining');
   assert.deepEqual(parseSavedProgress(await stored(page)).reviewLog, [earlier.toISOString(), now.toISOString()]);
   assert.equal(await page.evaluate(key => localStorage.getItem(key), pendingKey), JSON.stringify(batch));
+});
+
+test('giving up retries a refused save without grading or losing the active batch', { skip: !!base }, async t => {
+  const page = await open(t);
+  await button(page, 'Learn 5 flags').click();
+  await recall(page, 'us');
+  const before = await stored(page);
+  await page.evaluate(key => {
+    const setItem = Storage.prototype.setItem;
+    let failOnce = true;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key && failOnce) {
+        failOnce = false;
+        throw new DOMException('Test write refusal', 'QuotaExceededError');
+      }
+      return setItem.call(this, name, value);
+    };
+  }, progressKey);
+  await button(page, 'Give up for now').click();
+  await heading(page, 'Couldn’t save progress');
+  assert.equal(await stored(page), before);
+  await button(page, 'Try again').click();
+  await button(page, 'Learn 5 flags').waitFor();
+  assert.deepEqual(parseSavedProgress(await stored(page)), { version: 1, cards: {} });
+  await page.reload();
+  await button(page, 'Learn 5 flags').waitFor();
+});
+
+test('giving up on a legacy new prompt keeps due reviews and leaves another region’s cards enrolled', async t => {
+  const page = await open(t);
+  const now = new Date('2026-05-03T12:00:00Z');
+  await page.clock.setFixedTime(now);
+  const initial = addFive({ version: 1, cards: {} }, ['KR'], now);
+  const scheduled = grade(initial, 'KR', false, now);
+  const batch = JSON.stringify({ codes: firstFive, revealed: 0 });
+  await page.evaluate(entries => {
+    for (const [key, value] of entries) localStorage.setItem(key, value);
+  }, [[progressKey, JSON.stringify(scheduled)], [pendingKey, batch], ['flag-trainer.ui.region', 'asia']]);
+  await page.reload();
+  const input = await recall(page, 'jp');
+  await input.fill('Japan'); // Typing the answer without submitting must not grade it.
+  const giveUp = button(page, 'Give up for now');
+  const before = parseSavedProgress(await stored(page));
+  assert.ok(before.cards.JP);
+
+  await page.clock.setFixedTime(new Date(before.cards.KR.due));
+  await giveUp.focus();
+  await page.keyboard.press('Enter');
+  await recall(page, 'kr');
+  assert.equal(await page.locator('.stage').textContent(), 'Review · 1 due');
+  assert.equal(await giveUp.count(), 0);
+  const after = await stored(page);
+  const { JP: _, ...kept } = before.cards;
+  assert.deepEqual(parseSavedProgress(after), { ...before, cards: kept });
+
+  await page.reload();
+  await recall(page, 'kr');
+  assert.equal(await stored(page), after, 'Legacy restore must not re-enroll Japan');
+  await button(page, 'Don’t know').click();
+  await heading(page, 'Skipped: South Korea');
+  assert.equal(await giveUp.count(), 0, 'Review feedback must not offer to end a new round');
+  await button(page, 'Next').click();
+  await heading(page, 'No reviews due');
+  await button(page, 'Learn 5 more').waitFor();
 });
 
 test('a legacy pending batch saved before enrolment adds only its original five, once', async t => {
