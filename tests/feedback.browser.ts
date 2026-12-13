@@ -219,6 +219,10 @@ export function feedbackTests(test: typeof nodeTest, { open, heading, button, fl
         await next.press('Enter');
       }
       assert.equal(new Set(colours).size, 2);
+      await heading(page, 'No reviews due');
+      assert.deepEqual(await canvas(page), neutral);
+      await page.clock.setFixedTime(new Date('2026-05-03T12:10:00Z'));
+      await page.evaluate(() => { Math.random = () => 0; window.dispatchEvent(new Event('focus')); });
       await recall(page, 'gb');
       assert.deepEqual(await canvas(page), neutral);
     });
